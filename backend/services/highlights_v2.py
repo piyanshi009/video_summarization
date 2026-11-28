@@ -1,0 +1,228 @@
+import json
+import uuid
+import re
+from pathlib import Path
+from fastapi import HTTPException
+from .summerizer import generate_content
+
+# Project directories (same as main.py)
+PROJECT_DIR = Path(__file__).resolve().parents[2]
+OUTPUT_DIR = PROJECT_DIR / "outputs"
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+def _extract_json(raw: str) -> str:
+    """Extract JSON from Gemini response, handling optional markdown fences."""
+    raw = raw.strip()
+    if not raw:
+        raise ValueError("Gemini returned an empty response")
+    # Find code fence optionally specifying json
+    fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", raw, re.IGNORECASE)
+    if fence_match:
+        return fence_match.group(1).strip()
+    # Otherwise assume raw is JSON
+    return raw
+
+def _load_transcript(video_id: str) -> dict:
+    transcript_path = OUTPUT_DIR / f"{video_id}_transcript.json"
+    if not transcript_path.exists():
+        raise HTTPException(status_code=404, detail="Transcript not found for video_id")
+    with transcript_path.open() as f:
+        return json.load(f)
+
+def _save_highlights(video_id: str, highlights: list, version: str = "v2") -> dict:
+    highlights_path = OUTPUT_DIR / f"{video_id}_highlights.json"
+    data = {"video_id": video_id, "highlights": highlights, "algorithm_version": version}
+    with highlights_path.open("w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    return data
+
+def _load_highlights(video_id: str) -> dict | None:
+    highlights_path = OUTPUT_DIR / f"{video_id}_highlights.json"
+    if highlights_path.exists():
+        with highlights_path.open() as f:
+            return json.load(f)
+    return None
+
+def _format_transcript_text(segments: list) -> str:
+    """Create a single string from transcript segments for the Gemini prompt."""
+    return "\n".join(f"[{seg['start']}s - {seg['end']}s] {seg['text']}" for seg in segments)
+
+def _extract_excerpt(transcript_segments: list, start: float, end: float) -> str:
+    """Return the concatenated transcript text that falls within the given time range."""
+    excerpt_parts = []
+    for seg in transcript_segments:
+        seg_start = float(seg.get("start", 0))
+        seg_end = float(seg.get("end", 0))
+        if seg_end < start:
+            continue
+        if seg_start > end:
+            break
+        # Overlap with requested range
+        overlap_text = seg.get("text", "")
+        excerpt_parts.append(overlap_text)
+    return " ".join(excerpt_parts).strip()
+
+def _compute_importance_score(highlight: dict) -> tuple[int, str, str]:
+    """Simple heuristic to score importance.
+    Returns (score, level, reason)."""
+    # Base score 0
+    score = 0
+    reasons = []
+    title = highlight.get("title", "").lower()
+    desc = highlight.get("description", "").lower()
+    # Keywords indicating high importance
+    high_keywords = ["important", "key", "critical", "must", "note", "remember", "significant"]
+    medium_keywords = ["example", "demo", "illustrate", "show"]
+    # Concept importance (25%)
+    if any(k in title for k in high_keywords) or any(k in desc for k in high_keywords):
+        score += 25
+        reasons.append("contains high‑importance keywords")
+    # Learning value (25%) – longer descriptions tend to be richer
+    if len(desc.split()) > 20:
+        score += 15
+        reasons.append("detailed explanation")
+    elif len(desc.split()) > 10:
+        score += 8
+        reasons.append("moderate explanation")
+    # Information density (20%) – short but packed
+    if highlight.get("duration", 0) <= 30 and len(desc.split()) > 15:
+        score += 10
+        reasons.append("dense short segment")
+    # Uniqueness (15%) – we will handle later; placeholder 0 here
+    # Standalone clarity (10%) – presence of a clear title
+    if len(title) > 3:
+        score += 5
+        reasons.append("clear title")
+    # Example / practical value (5%)
+    if any(k in title for k in medium_keywords) or any(k in desc for k in medium_keywords):
+        score += 5
+        reasons.append("contains practical example")
+    # Clamp to 100
+    score = min(score, 100)
+    # Determine level
+    if score >= 75:
+        level = "high"
+    elif score >= 45:
+        level = "medium"
+    else:
+        level = "low"
+    reason = ", ".join(reasons) if reasons else "no specific cues"
+    return score, level, reason
+
+def _remove_redundant(highlights: list) -> list:
+    """Remove highlights that overlap heavily (within 5 seconds) and keep the higher‑scored one."""
+    # Sort by start_time
+    sorted_h = sorted(highlights, key=lambda h: h["start_time"])
+    result = []
+    for h in sorted_h:
+        overlap = False
+        for kept in result:
+            if abs(h["start_time"] - kept["start_time"]) <= 5 and h["category"] == kept["category"]:
+                # Choose the one with higher importance_score
+                if h["importance_score"] > kept["importance_score"]:
+                    result.remove(kept)
+                    result.append(h)
+                overlap = True
+                break
+        if not overlap:
+            result.append(h)
+    return result
+
+def _select_adaptive(highlights: list, video_duration: float) -> list:
+    """Select a subset of highlights based on video length guidelines."""
+    if video_duration < 180:  # <3 min
+        max_h = 3
+    elif video_duration < 600:  # <10 min
+        max_h = 5
+    elif video_duration < 1800:  # <30 min
+        max_h = 8
+    else:
+        max_h = max(8, int(video_duration / 300))  # roughly 1 per 5 minutes
+    # Keep chronological order after ranking
+    sorted_by_score = sorted(highlights, key=lambda h: h["importance_score"], reverse=True)
+    selected = sorted_by_score[:max_h]
+    # Finally sort chronologically for playback experience
+    selected.sort(key=lambda h: h["start_time"])
+    return selected
+
+def generate_highlights(video_id: str, force: bool = False) -> dict:
+    """Generate intelligent highlights.
+    If highlights already exist and force=False, return cached data.
+    """
+    if not force:
+        existing = _load_highlights(video_id)
+        if existing:
+            return existing
+    transcript = _load_transcript(video_id)
+    segments = transcript.get("segments", [])
+    if not segments:
+        raise HTTPException(status_code=400, detail="Transcript is empty")
+    transcript_text = _format_transcript_text(segments)
+    # Build Gemini prompt – ask for richer fields
+    prompt = (
+        "You are an AI that extracts valuable video highlights from a transcript. "
+        "Return a JSON array named `highlights`. Each highlight must contain the fields: "
+        "`title` (short, meaningful), `description` (brief explanation), "
+        "`category` (Key Concept, Important Explanation, Example, Key Insight, Conclusion), "
+        "`start_time` (numeric seconds), `end_time` (numeric seconds). "
+        "Do NOT add extra fields. Use only timestamps that exist in the transcript. "
+        "If a segment spans multiple transcript entries, you may merge them but keep exact timestamps. "
+        "Provide ONLY valid JSON (no markdown).\n\n"
+        f"Transcript:\n{transcript_text}\n\n"
+        "Provide the JSON now."
+    )
+    try:
+        raw_response = generate_content(prompt)
+        json_str = _extract_json(raw_response)
+        data = json.loads(json_str)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Gemini processing failed: {e}")
+    # Accept either dict with key 'highlights' or raw list
+    highlights_raw = data.get("highlights") if isinstance(data, dict) else data
+    if not isinstance(highlights_raw, list):
+        raise HTTPException(status_code=500, detail="Gemini did not return a highlights list")
+    # Enrich, validate and score each highlight
+    enriched = []
+    for raw in highlights_raw:
+        try:
+            required = ["title", "description", "category", "start_time", "end_time"]
+            if any(k not in raw for k in required):
+                raise ValueError("missing required key")
+            start = float(raw["start_time"])
+            end = float(raw["end_time"])
+            if start >= end:
+                raise ValueError("start_time must be < end_time")
+            duration = round(end - start, 2)
+            excerpt = _extract_excerpt(segments, start, end)
+            # Compute importance
+            imp_score, level, reason = _compute_importance_score({
+                "title": raw["title"],
+                "description": raw["description"],
+                "duration": duration,
+                "category": raw["category"]
+            })
+            enriched.append({
+                "id": str(uuid.uuid4()),
+                "title": raw["title"],
+                "description": raw["description"],
+                "category": raw["category"],
+                "start_time": start,
+                "end_time": end,
+                "duration": duration,
+                "transcript_excerpt": excerpt,
+                "importance_score": imp_score,
+                "importance": level,
+                "importance_reason": reason,
+            })
+        except Exception:
+            # Skip malformed entries
+            continue
+    if not enriched:
+        raise HTTPException(status_code=500, detail="No valid highlights produced")
+    # Remove redundancy
+    non_redundant = _remove_redundant(enriched)
+    # Determine video duration from transcript (last segment end)
+    video_duration = max(float(seg.get("end", 0)) for seg in segments)
+    # Adaptive selection
+    final_highlights = _select_adaptive(non_redundant, video_duration)
+    return _save_highlights(video_id, final_highlights)

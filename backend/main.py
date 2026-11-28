@@ -1,14 +1,26 @@
-from backend.services.summerizer import generate_summary, generate_content
-from fastapi import FastAPI, UploadFile, File, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from pathlib import Path
-from faster_whisper import WhisperModel
-import subprocess
+
+import json
 import os
 import shutil
-import json
+import uuid
+from pathlib import Path
+from mimetypes import guess_type
+
+import subprocess
+from fastapi import FastAPI, UploadFile, File, HTTPException, Body
+from fastapi.responses import FileResponse
+from fastapi.middleware.cors import CORSMiddleware
+from faster_whisper import WhisperModel
+
+from backend.services.summerizer import generate_summary, generate_content
+
+
+# =========================================================
+# APP CONFIGURATION
+# =========================================================
 
 app = FastAPI(title="AI Video Summarizer")
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -17,21 +29,44 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Project paths
 PROJECT_DIR = Path(__file__).resolve().parent.parent
+
 UPLOAD_DIR = PROJECT_DIR / "data" / "uploads"
 OUTPUT_DIR = PROJECT_DIR / "outputs"
 
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-# Use the FFmpeg path you installed earlier.
-FFMPEG_PATH = os.getenv("FFMPEG_PATH") or shutil.which("ffmpeg") or (
-    r"C:\Users\DELL\Downloads\ffmpeg-9.0-essentials_build"
-    r"\ffmpeg-9.0-essentials_build\bin\ffmpeg.exe"
+
+@app.get("/transcript/{video_id}")
+async def get_transcript(video_id: str):
+    transcript_file = OUTPUT_DIR / f"{video_id}_transcript.json"
+
+    if not transcript_file.exists():
+        raise HTTPException(
+            status_code=404,
+            detail="Transcript not found for this video"
+        )
+
+    try:
+        with open(transcript_file, "r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        return data
+
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to load transcript: {str(e)}"
+        )
+FFMPEG_PATH = (
+    os.getenv("FFMPEG_PATH")
+    or shutil.which("ffmpeg")
+    or r"C:\Users\DELL\Downloads\ffmpeg-9.0-essentials_build"
+       r"\ffmpeg-9.0-essentials_build\bin\ffmpeg.exe"
 )
 
-# Load the model once, using CPU mode.
+# Load Whisper model
 model = WhisperModel(
     "base",
     device="cpu",
@@ -39,174 +74,347 @@ model = WhisperModel(
 )
 
 
-@app.get("/")
-def home():
-    return {"message": "AI Video Summarizer API is running!"}
-
+# =========================================================
+# VIDEO UPLOAD + TRANSCRIPTION + SUMMARY
+# =========================================================
 
 @app.post("/upload")
 async def upload_video(file: UploadFile = File(...)):
-    allowed_extensions = {".mp4", ".mov", ".mkv", ".webm"}
 
-    original_name = Path(file.filename or "").name
-    extension = Path(original_name).suffix.lower()
+    allowed_extensions = {
+        ".mp4",
+        ".mov",
+        ".mkv",
+        ".webm"
+    }
+
+    original_filename = file.filename or "video.mp4"
+    extension = Path(original_filename).suffix.lower()
 
     if extension not in allowed_extensions:
         raise HTTPException(
             status_code=400,
-            detail="Upload a supported video: MP4, MOV, MKV or WEBM."
+            detail="Unsupported video format"
         )
 
-    # Use a generated name to avoid filename collisions.
-    import uuid
-    video_id = uuid.uuid4().hex
+    video_id = str(uuid.uuid4())
+
     video_path = UPLOAD_DIR / f"{video_id}{extension}"
     audio_path = UPLOAD_DIR / f"{video_id}.wav"
-    transcript_path = OUTPUT_DIR / f"{video_id}_transcript.json"
 
     try:
-        # 1. Save uploaded video.
-        with video_path.open("wb") as buffer:
+
+        # 1. Save uploaded video
+        with open(video_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
 
-        if video_path.stat().st_size == 0:
-            raise HTTPException(status_code=400, detail="The uploaded file is empty.")
+        # 2. Extract audio using FFmpeg
+        command = [
+            str(FFMPEG_PATH),
+            "-y",
+            "-i",
+            str(video_path),
+            "-vn",
+            "-acodec",
+            "pcm_s16le",
+            "-ar",
+            "16000",
+            "-ac",
+            "1",
+            str(audio_path)
+        ]
 
-        # 2. Extract audio using FFmpeg.
         result = subprocess.run(
-            [
-                str(FFMPEG_PATH),
-                "-y",
-                "-i", str(video_path),
-                "-vn",
-                "-ac", "1",
-                "-ar", "16000",
-                "-c:a", "pcm_s16le",
-                str(audio_path)
-            ],
+            command,
             capture_output=True,
-            text=True,
-            timeout=600
+            text=True
         )
 
-        if result.returncode != 0 or not audio_path.exists():
-            raise HTTPException(
-                status_code=422,
-                detail="Audio extraction failed. Check the video and FFmpeg installation."
+        if result.returncode != 0:
+            raise RuntimeError(
+                f"FFmpeg failed: {result.stderr}"
             )
 
-        # 3. Generate timestamped transcript.
+        # 3. Transcribe audio using Whisper
         segments, info = model.transcribe(
             str(audio_path),
             beam_size=5
         )
 
-        transcript = [
-            {
-                "start": round(segment.start, 2),
-                "end": round(segment.end, 2),
+        transcript = []
+
+        for segment in segments:
+            transcript.append({
+                "start": segment.start,
+                "end": segment.end,
                 "text": segment.text.strip()
-            }
-            for segment in segments
-        ]
-        
-                # 4. Generate AI summary from the transcript.
-        transcript_text = "\n".join(
-            f"[{segment['start']}s - {segment['end']}s] {segment['text']}"
-            for segment in transcript
+            })
+
+        transcript_text = " ".join(
+            item["text"] for item in transcript
         )
 
-        summary = ""
-        summary_error: str | None = None
-        if transcript_text.strip():
-            try:
-                summary = generate_summary(transcript_text)
-            except Exception as error:
-                # Capture error but keep transcript for debugging
-                summary_error = str(error)
-                print(f"AI summarization failed: {error}")
+        # 4. Generate summary
+        summary = None
+        summary_error = None
 
-        # 4. Save transcript as JSON.
-        with transcript_path.open("w", encoding="utf-8") as output_file:
+        try:
+            summary = generate_summary(transcript_text)
+
+        except Exception as e:
+            summary_error = str(e)
+            print("Summary generation error:", e)
+
+        # 5. Save transcript
+        transcript_data = {
+            "video_id": video_id,
+            "language": info.language,
+            "segments": transcript,
+            "summary": summary,
+            "summary_error": summary_error
+        }
+
+        transcript_file = (
+            OUTPUT_DIR / f"{video_id}_transcript.json"
+        )
+
+        with open(
+            transcript_file,
+            "w",
+            encoding="utf-8"
+        ) as f:
             json.dump(
-                {
-                    "video_id": video_id,
-                    "language": info.language,
-                    "segments": transcript,
-                    "summary_error": summary_error,
-                },
-                output_file,
-                ensure_ascii=False,
-                indent=2
+                transcript_data,
+                f,
+                indent=2,
+                ensure_ascii=False
             )
 
         return {
-            "message": "Video processed successfully",
             "video_id": video_id,
-            "filename": original_name,
             "language": info.language,
             "transcript": transcript,
-            "transcript_file": str(transcript_path.relative_to(PROJECT_DIR)),
-            "has_speech": bool(transcript),
             "summary": summary,
-            "summary_generated": bool(summary),
-            "summary_error": summary_error,
+            "summary_error": summary_error
         }
 
     except HTTPException:
         raise
-    except subprocess.TimeoutExpired:
-        raise HTTPException(status_code=408, detail="Video processing timed out.")
-    except Exception as error:
+
+    except Exception as e:
+        print("Upload error:", str(e))
+
         raise HTTPException(
             status_code=500,
-            detail=f"Video processing failed: {str(error)}"
+            detail=str(e)
         )
+
     finally:
-        await file.close()
+
+        # Remove temporary extracted audio
+        if audio_path.exists():
+            try:
+                audio_path.unlink()
+            except Exception:
+                pass
+
+
+# =========================================================
+# STUDY MATERIAL GENERATION
+# =========================================================
+
 @app.post("/study/generate")
-async def generate_study(request: dict):
+async def generate_study_material(request: dict = Body(...)):
+
     video_id = request.get("video_id")
     task = request.get("task")
-    if not video_id or not task:
-        raise HTTPException(status_code=400, detail="video_id and task required")
-    transcript_path = OUTPUT_DIR / f"{video_id}_transcript.json"
-    if not transcript_path.exists():
-        raise HTTPException(status_code=404, detail="Transcript not found")
-    with transcript_path.open() as f:
-        trans = json.load(f)
-    segments = trans.get("segments", [])
-    transcript_text = "\n".join(f"[{seg['start']}s - {seg['end']}s] {seg['text']}" for seg in segments)
-    prompts = {
-        "notes": f"Create concise study notes from the following video transcript:\n{transcript_text}",
-        "flashcards": f"Generate flashcards (question-answer pairs) based on the following video transcript:\n{transcript_text}",
-        "quiz": f"Create a short quiz with 3-5 questions and answers based on the following video transcript:\n{transcript_text}",
-        "revision": f"Prepare a revision sheet summarizing key points from the following video transcript:\n{transcript_text}"
-    }
-    prompt = prompts.get(task, f"Summarize the following transcript:\n{transcript_text}")
-    content = generate_content(prompt)
-    return {"content": content}
+    transcript = request.get("transcript", "")
+
+    if not video_id:
+        raise HTTPException(
+            status_code=400,
+            detail="video_id is required"
+        )
+
+    if not task:
+        raise HTTPException(
+            status_code=400,
+            detail="task is required"
+        )
+
+    if not transcript:
+        raise HTTPException(
+            status_code=400,
+            detail="transcript is required"
+        )
+
+    prompt = f"""
+You are an educational AI assistant.
+
+Based on the following video transcript, generate {task}.
+
+Make the output:
+- Accurate
+- Clear
+- Well structured
+- Useful for students
+- Based only on the provided transcript
+
+Transcript:
+{transcript}
+"""
+
+    try:
+        content = generate_content(prompt)
+
+        return {
+            "video_id": video_id,
+            "task": task,
+            "content": content
+        }
+
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Study material generation failed: {str(e)}"
+        )
+
+
+# =========================================================
+# HIGHLIGHTS
+# =========================================================
+
+from backend.services.highlights_v2 import (
+    generate_highlights,
+    _load_highlights
+)
+
+
+@app.get("/highlights/{video_id}")
+async def get_highlights(video_id: str):
+
+    existing = _load_highlights(video_id)
+
+    if not existing:
+        return {
+            "video_id": video_id,
+            "highlights": []
+        }
+
+    return existing
+
+
+@app.post("/highlights/generate")
+async def post_generate_highlights(
+    request: dict = Body(...)
+):
+
+    print(
+        f"POST /highlights/generate received: {request}"
+    )
+
+    video_id = request.get("video_id")
+    force = request.get("force", False)
+
+    if not video_id:
+        raise HTTPException(
+            status_code=400,
+            detail="video_id required in request body"
+        )
+
+    try:
+        data = generate_highlights(
+            video_id,
+            force=bool(force)
+        )
+
+        return data
+
+    except HTTPException:
+        raise
+
+    except Exception as e:
+        print("Highlights generation error:", e)
+
+        raise HTTPException(
+            status_code=500,
+            detail=f"Highlights generation failed: {str(e)}"
+        )
+
+
+# =========================================================
+# AI CHAT
+# =========================================================
 
 @app.post("/chat")
-async def chat_with_video(request: dict):
+async def chat(request: dict = Body(...)):
+
     video_id = request.get("video_id")
     message = request.get("message")
-    if not video_id or not message:
-        raise HTTPException(status_code=400, detail="video_id and message are required")
-    transcript_path = OUTPUT_DIR / f"{video_id}_transcript.json"
-    if not transcript_path.exists():
-        raise HTTPException(status_code=404, detail="Transcript not found for this video")
-    with transcript_path.open() as f:
-        trans = json.load(f)
-    segments = trans.get("segments", [])
-    transcript_text = "\n".join(f"[{seg['start']}s - {seg['end']}s] {seg['text']}" for seg in segments)
-    prompt = (
-        "You are Lumio AI's intelligent video assistant. Answer the user's question accurately based on the video transcript.\n"
-        "Be helpful, concise, and reference timestamps or context where appropriate.\n"
-        "Do not invent facts absent from the transcript.\n\n"
-        f"Video Transcript:\n{transcript_text[:25000]}\n\n"
-        f"User Question: {message}\n\nAnswer:"
+    transcript = request.get("transcript", "")
+
+    if not message:
+        raise HTTPException(
+            status_code=400,
+            detail="Message is required"
+        )
+
+    prompt = f"""
+You are Lumio AI, an intelligent video learning assistant.
+
+Answer the user's question using the video transcript below.
+If the answer is not present in the transcript, clearly say so.
+
+Transcript:
+{transcript}
+
+User question:
+{message}
+"""
+
+    try:
+        response = generate_content(prompt)
+
+        return {
+            "video_id": video_id,
+            "message": message,
+            "response": response
+        }
+
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Chat failed: {str(e)}"
+        )
+
+
+# =========================================================
+# VIDEO STREAMING / PLAYBACK
+# =========================================================
+
+@app.get("/video/{video_id}")
+async def get_video(video_id: str):
+
+    # Find the original uploaded video
+    matches = list(
+        UPLOAD_DIR.glob(f"{video_id}.*")
     )
-    reply = generate_content(prompt)
-    return {"reply": reply}
+
+    if not matches:
+        raise HTTPException(
+            status_code=404,
+            detail="Video not found"
+        )
+
+    video_path = matches[0]
+
+    # Determine video MIME type
+    mime_type, _ = guess_type(video_path.name)
+
+    return FileResponse(
+        path=video_path,
+        media_type=mime_type or "application/octet-stream",
+        filename=video_path.name
+    )
+
 

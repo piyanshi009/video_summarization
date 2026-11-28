@@ -1,15 +1,14 @@
+
 import React, { useState, useEffect, useRef } from 'react';
-import { 
-  MessageSquareText, 
-  Send, 
-  Bot, 
-  User, 
-  Sparkles, 
-  Video, 
-  RefreshCw, 
+import {
+  MessageSquareText,
+  Send,
+  Bot,
+  User,
+  Sparkles,
+  RefreshCw,
   AlertCircle,
-  Copy,
-  Trash2
+  Trash2,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -17,39 +16,75 @@ import remarkGfm from 'remark-gfm';
 const API_URL = 'http://127.0.0.1:8000';
 
 const AskVideoPage = ({ videoHistory = [] }) => {
-  const [selectedId, setSelectedId] = useState(videoHistory[0]?.video_id || '');
+  const [selectedId, setSelectedId] = useState(
+    videoHistory.length > 0
+      ? videoHistory[videoHistory.length - 1]?.video_id || ''
+      : ''
+  );
+
   const [messages, setMessages] = useState([]);
   const [inputMessage, setInputMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
   const messagesEndRef = useRef(null);
 
-  // Auto-select latest video
+  // Keep the selected video valid when videoHistory updates
   useEffect(() => {
-    if (!selectedId && videoHistory.length > 0) {
+    if (!videoHistory.length) {
+      setSelectedId('');
+      return;
+    }
+
+    const selectedExists = videoHistory.some(
+      (video) => video.video_id === selectedId
+    );
+
+    if (!selectedId || !selectedExists) {
       setSelectedId(videoHistory[videoHistory.length - 1].video_id);
     }
   }, [videoHistory, selectedId]);
 
-  const selectedVideo = videoHistory.find((v) => v.video_id === selectedId);
+  const selectedVideo =
+    videoHistory.find((video) => video.video_id === selectedId) ||
+    videoHistory[videoHistory.length - 1] ||
+    null;
 
-  // Reset conversation when video changes
+  const videoTitle =
+    selectedVideo?.filename ||
+    selectedVideo?.name ||
+    selectedVideo?.title ||
+    'Selected video';
+
+  // Reset conversation when selected video changes
   useEffect(() => {
-    if (selectedVideo) {
-      setMessages([
-        {
-          id: 'welcome',
-          sender: 'assistant',
-          text: `Hi! I'm your AI video study partner for **${selectedVideo.filename}**. Ask me any question about topics, definitions, or moments covered in this video.`,
-          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        },
-      ]);
-    } else {
+    if (!selectedVideo) {
       setMessages([]);
+      return;
     }
+
+    const title =
+      selectedVideo.filename ||
+      selectedVideo.name ||
+      selectedVideo.title ||
+      'this video';
+
+    setMessages([
+      {
+        id: 'welcome',
+        sender: 'assistant',
+        text: `Hi! I'm your AI video study partner for **${title}**. Ask me any question about topics, definitions, or moments covered in this video.`,
+        time: new Date().toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+      },
+    ]);
+
     setError('');
   }, [selectedId]);
 
+  // Scroll to latest message
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
@@ -58,15 +93,20 @@ const AskVideoPage = ({ videoHistory = [] }) => {
     scrollToBottom();
   }, [messages, loading]);
 
+  // Send message
   const handleSend = async (messageToSend) => {
     const text = (messageToSend || inputMessage).trim();
+
     if (!text || !selectedId || loading) return;
 
     const userMsg = {
       id: Date.now().toString(),
       sender: 'user',
       text,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      time: new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
     };
 
     setMessages((prev) => [...prev, userMsg]);
@@ -77,11 +117,17 @@ const AskVideoPage = ({ videoHistory = [] }) => {
     try {
       const response = await fetch(`${API_URL}/chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ video_id: selectedId, message: text }),
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          video_id: selectedId,
+          message: text,
+        }),
       });
 
       let data;
+
       try {
         data = await response.json();
       } catch {
@@ -96,16 +142,21 @@ const AskVideoPage = ({ videoHistory = [] }) => {
         id: (Date.now() + 1).toString(),
         sender: 'assistant',
         text: data.reply || 'No answer returned from AI.',
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        time: new Date().toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
     } catch (err) {
-      let msg = err.message || 'Failed to send message.';
+      let message = err.message || 'Failed to send message.';
+
       if (err instanceof TypeError && /fetch/i.test(err.message)) {
-        msg = `Cannot connect to backend server at ${API_URL}. Ensure FastAPI is running.`;
+        message = `Cannot connect to backend server at ${API_URL}. Ensure FastAPI is running.`;
       }
-      setError(msg);
+
+      setError(message);
     } finally {
       setLoading(false);
     }
@@ -118,75 +169,157 @@ const AskVideoPage = ({ videoHistory = [] }) => {
     'Were any specific examples or case studies discussed?',
   ];
 
+  // Clear conversation
   const clearChat = () => {
-    if (selectedVideo) {
-      setMessages([
-        {
-          id: 'welcome',
-          sender: 'assistant',
-          text: `Chat cleared. Ask me anything about **${selectedVideo.filename}**!`,
-          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        },
-      ]);
-    }
+    if (!selectedVideo) return;
+
+    setMessages([
+      {
+        id: 'welcome',
+        sender: 'assistant',
+        text: `Chat cleared. Ask me anything about **${videoTitle}**!`,
+        time: new Date().toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+      },
+    ]);
+
+    setError('');
   };
 
   return (
-    <div className="page-container" style={{ maxWidth: '960px', height: 'calc(100vh - 120px)', display: 'flex', flexDirection: 'column' }}>
+    <div
+      className="page-container"
+      style={{
+        maxWidth: '1100px',
+        width: '100%',
+        height: 'calc(100vh - 120px)',
+        minHeight: '500px',
+        display: 'flex',
+        flexDirection: 'column',
+        margin: '0 auto',
+      }}
+    >
       {/* Header */}
-      <div style={{ marginBottom: '1.25rem', flexShrink: 0 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
-          <div>
-            <div className="lumio-badge lumio-badge-primary" style={{ marginBottom: '0.35rem' }}>
+      <div
+        style={{
+          marginBottom: '1.25rem',
+          flexShrink: 0,
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            flexWrap: 'wrap',
+            gap: '1rem',
+          }}
+        >
+          {/* Page title */}
+          <div style={{ minWidth: '220px' }}>
+            <div
+              className="lumio-badge lumio-badge-primary"
+              style={{ marginBottom: '0.35rem' }}
+            >
               <Sparkles size={12} />
-              <span>Transcript-Anchored Q&A</span>
+              <span>Transcript-Anchored Q&amp;A</span>
             </div>
-            <h1 style={{ fontSize: '1.85rem', fontWeight: 800 }}>Ask the Video</h1>
+
+            <h1
+              style={{
+                fontSize: '1.85rem',
+                fontWeight: 800,
+                margin: 0,
+              }}
+            >
+              Ask the Video
+            </h1>
           </div>
 
-          {/* Video Selector */}
+          {/* Video Selector + Clear Chat */}
           {videoHistory.length > 0 && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <select
-                value={selectedId}
-                onChange={(e) => setSelectedId(e.target.value)}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.65rem',
+                width: '100%',
+                maxWidth: '440px',
+                minWidth: '0',
+                flex: '1 1 300px',
+                marginLeft: 'auto',
+              }}
+            >
+              <div
                 style={{
-                  background: 'var(--color-surface)',
-                  color: 'var(--color-text-primary)',
-                  borderRadius: 'var(--radius)',
-                  border: '1px solid var(--color-border)',
-                  padding: '0.5rem 0.85rem',
-                  fontSize: '0.88rem',
-                  fontWeight: 600,
-                  maxWidth: '300px',
+                  flex: '1',
+                  minWidth: '0',
+                  position: 'relative',
                 }}
               >
-                {videoHistory.map((v) => (
-                  <option key={v.video_id} value={v.video_id}>
-                    {v.filename}
-                  </option>
-                ))}
-              </select>
+                <select
+                  aria-label="Select video for chat"
+                  value={selectedId}
+                  onChange={(e) => setSelectedId(e.target.value)}
+                  style={{
+                    display: 'block',
+                    width: '100%',
+                    minWidth: '0',
+                    boxSizing: 'border-box',
+                    height: '46px',
+                    background: 'var(--color-bg)',
+                    color: 'var(--color-text-primary)',
+                    borderRadius: '12px',
+                    border: '1px solid var(--color-border)',
+                    padding: '0.7rem 2.2rem 0.7rem 1rem',
+                    fontSize: '0.9rem',
+                    fontWeight: 600,
+                    outline: 'none',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {videoHistory.map((video) => (
+                    <option
+                      key={video.video_id}
+                      value={video.video_id}
+                    >
+                      {video.filename || video.name || video.title || 'Untitled video'}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
               <button
                 type="button"
                 onClick={clearChat}
                 title="Clear conversation"
+                aria-label="Clear conversation"
                 style={{
                   background: 'var(--color-surface)',
                   border: '1px solid var(--color-border)',
                   color: 'var(--color-text-secondary)',
-                  padding: '0.5rem',
-                  borderRadius: 'var(--radius-sm)',
+                  width: '46px',
+                  height: '46px',
+                  minWidth: '46px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: '0',
+                  borderRadius: '12px',
+                  cursor: 'pointer',
+                  flexShrink: 0,
                 }}
               >
-                <Trash2 size={16} />
+                <Trash2 size={18} />
               </button>
             </div>
           )}
         </div>
       </div>
 
+      {/* No videos available */}
       {videoHistory.length === 0 ? (
         <div
           className="lumio-card"
@@ -214,12 +347,23 @@ const AskVideoPage = ({ videoHistory = [] }) => {
           >
             <MessageSquareText size={28} />
           </div>
+
           <div>
-            <h3 style={{ fontSize: '1.25rem', marginBottom: '0.35rem' }}>No video selected for Q&A</h3>
-            <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.95rem', maxWidth: '420px' }}>
+            <h3 style={{ fontSize: '1.25rem', marginBottom: '0.35rem' }}>
+              No video selected for Q&amp;A
+            </h3>
+
+            <p
+              style={{
+                color: 'var(--color-text-secondary)',
+                fontSize: '0.95rem',
+                maxWidth: '420px',
+              }}
+            >
               Upload a video to ask questions directly to its transcript using Gemini AI.
             </p>
           </div>
+
           <button
             type="button"
             onClick={() => (window.location.href = '/upload')}
@@ -241,7 +385,7 @@ const AskVideoPage = ({ videoHistory = [] }) => {
             minHeight: 0,
           }}
         >
-          {/* Messages Thread Container */}
+          {/* Messages */}
           <div
             style={{
               flex: 1,
@@ -266,6 +410,7 @@ const AskVideoPage = ({ videoHistory = [] }) => {
                     maxWidth: '85%',
                   }}
                 >
+                  {/* Assistant avatar */}
                   {isAssistant && (
                     <div
                       style={{
@@ -285,24 +430,62 @@ const AskVideoPage = ({ videoHistory = [] }) => {
                     </div>
                   )}
 
-                  <div>
+                  <div style={{ minWidth: 0 }}>
+                    {/* Message bubble */}
                     <div
                       style={{
                         padding: '1rem 1.25rem',
                         borderRadius: 'var(--radius)',
-                        background: isAssistant ? 'var(--color-bg)' : 'var(--gradient-primary)',
-                        color: isAssistant ? 'var(--color-text-primary)' : 'var(--color-primary-text, #12100C)',
-                        border: isAssistant ? '1px solid var(--color-border)' : 'none',
+                        background: isAssistant
+                          ? 'var(--color-bg)'
+                          : 'var(--gradient-primary)',
+                        border: isAssistant
+                          ? '1px solid var(--color-border)'
+                          : 'none',
                         lineHeight: 1.6,
                         fontSize: '0.96rem',
-                        boxShadow: isAssistant ? 'var(--shadow-sm)' : '0 4px 16px -2px var(--color-primary-glow)',
+                        boxShadow: isAssistant
+                          ? 'var(--shadow-sm)'
+                          : '0 4px 16px -2px var(--color-primary-glow)',
+                        overflowWrap: 'anywhere',
                       }}
                     >
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                        {msg.text}
-                      </ReactMarkdown>
+                      {isAssistant ? (
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                          {msg.text}
+                        </ReactMarkdown>
+                      ) : (
+                        <ReactMarkdown
+                          remarkPlugins={[remarkGfm]}
+                          components={{
+                            p: ({ children }) => (
+                              <p style={{ color: '#FFFFFF', margin: 0 }}>
+                                {children}
+                              </p>
+                            ),
+                            li: ({ children }) => (
+                              <li style={{ color: '#FFFFFF' }}>
+                                {children}
+                              </li>
+                            ),
+                            strong: ({ children }) => (
+                              <strong style={{ color: '#FFFFFF' }}>
+                                {children}
+                              </strong>
+                            ),
+                            em: ({ children }) => (
+                              <em style={{ color: '#FFFFFF' }}>
+                                {children}
+                              </em>
+                            ),
+                          }}
+                        >
+                          {msg.text}
+                        </ReactMarkdown>
+                      )}
                     </div>
 
+                    {/* Timestamp */}
                     <div
                       style={{
                         fontSize: '0.72rem',
@@ -316,6 +499,7 @@ const AskVideoPage = ({ videoHistory = [] }) => {
                     </div>
                   </div>
 
+                  {/* User avatar */}
                   {!isAssistant && (
                     <div
                       style={{
@@ -338,9 +522,15 @@ const AskVideoPage = ({ videoHistory = [] }) => {
               );
             })}
 
-            {/* Assistant Typing / Thinking State */}
+            {/* Typing indicator */}
             {loading && (
-              <div style={{ display: 'flex', gap: '0.85rem', alignItems: 'center' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  gap: '0.85rem',
+                  alignItems: 'center',
+                }}
+              >
                 <div
                   style={{
                     width: '34px',
@@ -355,6 +545,7 @@ const AskVideoPage = ({ videoHistory = [] }) => {
                 >
                   <Bot size={18} />
                 </div>
+
                 <div
                   style={{
                     padding: '0.75rem 1.25rem',
@@ -368,13 +559,16 @@ const AskVideoPage = ({ videoHistory = [] }) => {
                     color: 'var(--color-text-secondary)',
                   }}
                 >
-                  <RefreshCw size={14} className="spin-icon" style={{ animation: 'spin 1.2s linear infinite' }} />
+                  <RefreshCw
+                    size={14}
+                    style={{ animation: 'spin 1.2s linear infinite' }}
+                  />
                   <span>Searching transcript and composing response…</span>
                 </div>
               </div>
             )}
 
-            {/* Error Message in Chat */}
+            {/* Error */}
             {error && (
               <div
                 style={{
@@ -397,7 +591,7 @@ const AskVideoPage = ({ videoHistory = [] }) => {
             <div ref={messagesEndRef} />
           </div>
 
-          {/* Starter Prompts Bar (when only welcome message exists) */}
+          {/* Starter prompts */}
           {messages.length <= 1 && (
             <div
               style={{
@@ -409,11 +603,11 @@ const AskVideoPage = ({ videoHistory = [] }) => {
                 overflowX: 'auto',
               }}
             >
-              {starterPrompts.map((p, i) => (
+              {starterPrompts.map((prompt, index) => (
                 <button
-                  key={i}
+                  key={index}
                   type="button"
-                  onClick={() => handleSend(p)}
+                  onClick={() => handleSend(prompt)}
                   style={{
                     padding: '0.45rem 0.85rem',
                     borderRadius: '999px',
@@ -426,16 +620,20 @@ const AskVideoPage = ({ videoHistory = [] }) => {
                     cursor: 'pointer',
                     transition: 'all var(--transition-fast)',
                   }}
-                  onMouseEnter={(e) => (e.currentTarget.style.borderColor = 'var(--color-primary)')}
-                  onMouseLeave={(e) => (e.currentTarget.style.borderColor = 'var(--color-border)')}
+                  onMouseEnter={(e) =>
+                    (e.currentTarget.style.borderColor = 'var(--color-primary)')
+                  }
+                  onMouseLeave={(e) =>
+                    (e.currentTarget.style.borderColor = 'var(--color-border)')
+                  }
                 >
-                  {p}
+                  {prompt}
                 </button>
               ))}
             </div>
           )}
 
-          {/* Message Composer Input */}
+          {/* Message composer */}
           <div
             style={{
               padding: '1.25rem',
@@ -448,16 +646,21 @@ const AskVideoPage = ({ videoHistory = [] }) => {
                 e.preventDefault();
                 handleSend();
               }}
-              style={{ display: 'flex', gap: '0.75rem' }}
+              style={{
+                display: 'flex',
+                gap: '0.75rem',
+                alignItems: 'center',
+              }}
             >
               <input
                 type="text"
                 value={inputMessage}
                 onChange={(e) => setInputMessage(e.target.value)}
-                placeholder={`Ask anything about "${selectedVideo?.filename || 'video'}"…`}
+                placeholder={`Ask anything about "${videoTitle}"…`}
                 disabled={loading}
                 style={{
                   flex: 1,
+                  minWidth: 0,
                   padding: '0.75rem 1.25rem',
                   borderRadius: 'var(--radius)',
                   background: 'var(--color-bg)',
@@ -465,6 +668,7 @@ const AskVideoPage = ({ videoHistory = [] }) => {
                   fontSize: '0.95rem',
                 }}
               />
+
               <button
                 type="submit"
                 disabled={!inputMessage.trim() || loading}
@@ -472,6 +676,7 @@ const AskVideoPage = ({ videoHistory = [] }) => {
                 style={{
                   padding: '0.75rem 1.35rem',
                   opacity: !inputMessage.trim() || loading ? 0.6 : 1,
+                  flexShrink: 0,
                 }}
               >
                 <Send size={16} />

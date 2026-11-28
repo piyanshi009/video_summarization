@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link } from 'react-router-dom';
+import VideoPlayerPage from "./pages/VideoPlayerPage";
 import './index.css';
 
 import Sidebar from './components/Sidebar';
@@ -117,6 +118,7 @@ function App() {
                   </div>
                 }
               />
+              <Route path="/player/:videoId" element={<VideoPlayerPage />} />
             </Routes>
           </main>
         </div>
