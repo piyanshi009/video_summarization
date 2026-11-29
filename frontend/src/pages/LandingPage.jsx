@@ -182,13 +182,13 @@ export default function LandingPage() {
               gap: '2rem',
             }}
           >
-            <a href="#features" style={{ color: 'var(--color-text-secondary)', fontWeight: 600, fontSize: '0.92rem' }}>
+            <a href="#features" style={{ color: 'var(--color-text-primary)', fontWeight: 600, fontSize: '0.92rem' }}>
               Features
             </a>
-            <a href="#how-it-works" style={{ color: 'var(--color-text-secondary)', fontWeight: 600, fontSize: '0.92rem' }}>
+            <a href="#how-it-works" style={{ color: 'var(--color-text-primary)', fontWeight: 600, fontSize: '0.92rem' }}>
               How It Works
             </a>
-            <a href="#about" style={{ color: 'var(--color-text-secondary)', fontWeight: 600, fontSize: '0.92rem' }}>
+            <a href="#about" style={{ color: 'var(--color-text-primary)', fontWeight: 600, fontSize: '0.92rem' }}>
               About
             </a>
           </nav>
