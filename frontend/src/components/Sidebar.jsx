@@ -14,7 +14,7 @@ import {
 
 const Sidebar = ({ isMobileOpen, closeMobileMenu }) => {
   const navItems = [
-    { to: '/', label: 'Dashboard', icon: LayoutDashboard },
+    { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { to: '/upload', label: 'Upload Video', icon: UploadCloud },
     { to: '/library', label: 'Video Library', icon: Film },
     { to: '/highlights', label: 'Highlights Studio', icon: Sparkles },
@@ -131,7 +131,7 @@ const Sidebar = ({ isMobileOpen, closeMobileMenu }) => {
               <li key={item.to}>
                 <NavLink
                   to={item.to}
-                  end={item.to === '/'}
+                  end={item.to === '/dashboard'}
                   onClick={closeMobileMenu}
                   className="lumio-nav-link"
                   style={({ isActive }) => ({
@@ -215,7 +215,7 @@ const Sidebar = ({ isMobileOpen, closeMobileMenu }) => {
             </span>
           </div>
           <div style={{ fontSize: '0.78rem', color: 'var(--color-text-secondary)', fontWeight: 500, lineHeight: 1.4 }}>
-            Faster-Whisper • Gemini Pro
+            Faster-Whisper • Groq AI
           </div>
         </div>
       </aside>

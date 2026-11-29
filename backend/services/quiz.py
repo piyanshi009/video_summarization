@@ -12,10 +12,10 @@ OUTPUT_DIR = PROJECT_DIR / "outputs"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 def _extract_json(raw: str) -> str:
-    """Extract JSON from a Gemini response, handling optional markdown fences."""
+    """Extract JSON from an AI response, handling optional markdown fences."""
     raw = raw.strip()
     if not raw:
-        raise ValueError("Gemini returned an empty response")
+        raise ValueError("AI returned an empty response")
     fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", raw, re.IGNORECASE)
     if fence_match:
         return fence_match.group(1).strip()
@@ -58,7 +58,7 @@ def _load_transcript(video_id: str) -> dict:
         return json.load(f)
 
 def _format_transcript_text(segments: list) -> str:
-    """Create a single string from transcript segments for the Gemini prompt."""
+    """Create a single string from transcript segments for the AI prompt."""
     return "\n".join(f"[{seg.get('start', 0)}s - {seg.get('end', 0)}s] {seg.get('text', '')}" for seg in segments)
 
 def _validate_and_normalize_questions(raw_questions: list) -> list:
@@ -206,7 +206,7 @@ def generate_quiz(video_id: str, force: bool = False, transcript_text: str = Non
 
     questions_raw = data.get("questions") if isinstance(data, dict) else data
     if not isinstance(questions_raw, list) or not questions_raw:
-        raise HTTPException(status_code=500, detail="Gemini did not return a valid questions list")
+        raise HTTPException(status_code=500, detail="AI did not return a valid questions list")
 
     questions = _validate_and_normalize_questions(questions_raw)
     if not questions:

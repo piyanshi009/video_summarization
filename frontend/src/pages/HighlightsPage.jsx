@@ -2,6 +2,7 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Film, Loader2, Sparkles, Clock, Play } from "lucide-react";
+import { authFetch } from "../utils/api";
 
 const DEFAULT_API = "http://127.0.0.1:8000";
 
@@ -58,8 +59,8 @@ const HighlightsPage = ({ videoHistory = [] }) => {
     setError("");
 
     try {
-      const response = await fetch(
-        `${API_BASE}/highlights/${encodeURIComponent(videoId)}`
+      const response = await authFetch(
+        `/highlights/${encodeURIComponent(videoId)}`
       );
 
       const data = await readResponse(response);
@@ -103,7 +104,7 @@ const HighlightsPage = ({ videoHistory = [] }) => {
     setError("");
 
     try {
-      const response = await fetch(`${API_BASE}/highlights/generate`, {
+      const response = await authFetch(`/highlights/generate`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

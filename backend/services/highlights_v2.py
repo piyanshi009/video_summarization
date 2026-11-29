@@ -11,10 +11,10 @@ OUTPUT_DIR = PROJECT_DIR / "outputs"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 def _extract_json(raw: str) -> str:
-    """Extract JSON from Gemini response, handling optional markdown fences."""
+    """Extract JSON from AI response, handling optional markdown fences."""
     raw = raw.strip()
     if not raw:
-        raise ValueError("Gemini returned an empty response")
+        raise ValueError("AI returned an empty response")
     # Find code fence optionally specifying json
     fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", raw, re.IGNORECASE)
     if fence_match:
@@ -44,7 +44,7 @@ def _load_highlights(video_id: str) -> dict | None:
     return None
 
 def _format_transcript_text(segments: list) -> str:
-    """Create a single string from transcript segments for the Gemini prompt."""
+    """Create a single string from transcript segments for the AI prompt."""
     return "\n".join(f"[{seg['start']}s - {seg['end']}s] {seg['text']}" for seg in segments)
 
 def _extract_excerpt(transcript_segments: list, start: float, end: float) -> str:
@@ -158,7 +158,7 @@ def generate_highlights(video_id: str, force: bool = False) -> dict:
     if not segments:
         raise HTTPException(status_code=400, detail="Transcript is empty")
     transcript_text = _format_transcript_text(segments)
-    # Build Gemini prompt – ask for richer fields
+    # Build AI prompt – ask for richer fields
     prompt = (
         "You are an AI that extracts valuable video highlights from a transcript. "
         "Return a JSON array named `highlights`. Each highlight must contain the fields: "
@@ -176,11 +176,11 @@ def generate_highlights(video_id: str, force: bool = False) -> dict:
         json_str = _extract_json(raw_response)
         data = json.loads(json_str)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Gemini processing failed: {e}")
+        raise HTTPException(status_code=500, detail=f"AI highlights processing failed: {e}")
     # Accept either dict with key 'highlights' or raw list
     highlights_raw = data.get("highlights") if isinstance(data, dict) else data
     if not isinstance(highlights_raw, list):
-        raise HTTPException(status_code=500, detail="Gemini did not return a highlights list")
+        raise HTTPException(status_code=500, detail="AI did not return a highlights list")
     # Enrich, validate and score each highlight
     enriched = []
     for raw in highlights_raw:

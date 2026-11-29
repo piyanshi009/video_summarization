@@ -1,6 +1,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams } from 'react-router-dom';
+import { authFetch } from '../utils/api';
 import {
   MessageSquareText,
   Send,
@@ -138,7 +139,7 @@ const AskVideoPage = ({ videoHistory = [] }) => {
         transcriptText = selectedVideo.transcript.map((s) => s.text || '').join(' ').trim();
       }
 
-      const response = await fetch(`${API_URL}/chat`, {
+      const response = await authFetch(`/chat`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -176,6 +177,9 @@ const AskVideoPage = ({ videoHistory = [] }) => {
           hour: '2-digit',
           minute: '2-digit',
         }),
+        rag_enabled: Boolean(data?.rag_enabled),
+        sources: Array.isArray(data?.sources) ? data.sources : [],
+        visual_sources: Array.isArray(data?.visual_sources) ? data.visual_sources : [],
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
@@ -390,7 +394,7 @@ const AskVideoPage = ({ videoHistory = [] }) => {
                 maxWidth: '420px',
               }}
             >
-              Upload a video to ask questions directly to its transcript using Gemini AI.
+              Upload a video to ask questions directly to its transcript using AI.
             </p>
           </div>
 
@@ -515,7 +519,7 @@ const AskVideoPage = ({ videoHistory = [] }) => {
                       )}
                     </div>
 
-                    {/* Timestamp */}
+                    {/* Timestamp & RAG Sources */}
                     <div
                       style={{
                         fontSize: '0.72rem',
@@ -525,8 +529,75 @@ const AskVideoPage = ({ videoHistory = [] }) => {
                         padding: '0 0.4rem',
                       }}
                     >
-                      {msg.time}
+                      <span>{msg.time}</span>
+                      {isAssistant && msg.rag_enabled && (
+                        <span
+                          style={{
+                            marginLeft: '0.5rem',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.2rem',
+                            color: 'var(--color-primary)',
+                            fontWeight: 600,
+                          }}
+                        >
+                          ⚡ RAG Grounded
+                        </span>
+                      )}
                     </div>
+
+                    {/* Expandable Citations / Sources */}
+                    {isAssistant && msg.sources && msg.sources.length > 0 && (
+                      <details
+                        style={{
+                          marginTop: '0.35rem',
+                          padding: '0.35rem 0.65rem',
+                          borderRadius: '8px',
+                          background: 'var(--color-surface)',
+                          border: '1px solid var(--color-border)',
+                          fontSize: '0.78rem',
+                          color: 'var(--color-text-secondary)',
+                          maxWidth: '100%',
+                        }}
+                      >
+                        <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--color-primary)' }}>
+                          🔍 Cited {msg.sources.length} video {msg.sources.length === 1 ? 'passage' : 'passages'}
+                          {msg.visual_sources && msg.visual_sources.length > 0 && ' • 🖼️ Visual Context'}
+                        </summary>
+                        <div style={{ marginTop: '0.4rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                          {msg.sources.map((s, sIdx) => (
+                            <div
+                              key={s.chunk_id || sIdx}
+                              style={{
+                                padding: '0.35rem 0.5rem',
+                                background: 'var(--color-bg)',
+                                borderRadius: '6px',
+                                borderLeft: '3px solid var(--color-primary)',
+                              }}
+                            >
+                              <div style={{ fontWeight: 700, fontSize: '0.75rem', color: 'var(--color-text-primary)' }}>
+                                [{s.start_timestamp}s - {s.end_timestamp}s] (relevance: {Math.round((s.score || 0) * 100)}%)
+                              </div>
+                              <div style={{ fontSize: '0.75rem', marginTop: '0.15rem', color: 'var(--color-text-muted)' }}>
+                                {s.text}
+                              </div>
+                            </div>
+                          ))}
+                          {msg.visual_sources && msg.visual_sources.length > 0 && (
+                            <div style={{ marginTop: '0.25rem', paddingTop: '0.25rem', borderTop: '1px solid var(--color-border)' }}>
+                              <div style={{ fontWeight: 700, fontSize: '0.75rem', color: 'var(--color-primary)' }}>
+                                🖼️ Visual Frames Referenced:
+                              </div>
+                              {msg.visual_sources.map((vs, vsIdx) => (
+                                <div key={vsIdx} style={{ fontSize: '0.75rem', marginTop: '0.15rem' }}>
+                                  • {vs.timestamp}s: {vs.slide_title || vs.visual_type} - {vs.summary}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </details>
+                    )}
                   </div>
 
                   {/* User avatar */}

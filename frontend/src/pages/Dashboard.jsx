@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
+import { authFetch } from '../utils/api';
 import { 
   Film, 
   FileText, 
@@ -86,9 +88,11 @@ export function VideoCardSkeleton() {
   );
 }
 
-const Dashboard = ({ videoHistory = [] }) => {
+const Dashboard = ({ videoHistory = [], videosLoading = false }) => {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [highlightsCreated, setHighlightsCreated] = useState(0);
+  const displayName = user?.displayName || user?.email?.split('@')[0] || 'there';
 
   // Fetch saved highlights for all processed videos
   useEffect(() => {
@@ -102,7 +106,7 @@ const Dashboard = ({ videoHistory = [] }) => {
         videoHistory.map(async (video) => {
           if (!video.video_id) return [];
           try {
-            const res = await fetch(`http://127.0.0.1:8000/highlights/${video.video_id}`);
+            const res = await authFetch(`/highlights/${encodeURIComponent(video.video_id)}`);
             if (!res.ok) return [];
             const data = await res.json();
             return Array.isArray(data.highlights) ? data.highlights : [];
@@ -129,10 +133,11 @@ const Dashboard = ({ videoHistory = [] }) => {
       (v) => v.summary && v.summary.trim().length > 0
     ).length;
 
-    // Read real study data from localStorage
+    // Read real study data from user-scoped localStorage
     let totalStudyNotes = 0;
     try {
-      const storedStudy = localStorage.getItem('studyData');
+      const storageKey = user?.uid ? `studyData_${user.uid}` : 'studyData';
+      const storedStudy = localStorage.getItem(storageKey);
       if (storedStudy) {
         const parsed = JSON.parse(storedStudy);
         if (parsed && typeof parsed === 'object') {
@@ -153,7 +158,7 @@ const Dashboard = ({ videoHistory = [] }) => {
       highlightsCreated,
       studyNotes: totalStudyNotes,
     };
-  }, [videoHistory, highlightsCreated]);
+  }, [videoHistory, highlightsCreated, user?.uid]);
 
   const recentVideos = useMemo(() => {
     return [...videoHistory].reverse().slice(0, 4);
@@ -191,7 +196,7 @@ const Dashboard = ({ videoHistory = [] }) => {
             style={{ marginBottom: '0.85rem', textTransform: 'uppercase', letterSpacing: '0.06em' }}
           >
             <Sparkles size={13} />
-            <span>Next-Gen Video Intelligence</span>
+            <span>Welcome back, {displayName}</span>
           </div>
 
           <h1
@@ -215,7 +220,7 @@ const Dashboard = ({ videoHistory = [] }) => {
               marginBottom: '1.5rem',
             }}
           >
-            Transcribe with high-precision Whisper, synthesize deep summaries with Gemini AI, 
+            Transcribe with high-precision Whisper, synthesize deep summaries with Grok AI, 
             and generate interactive flashcards and quizzes in seconds.
           </p>
 
@@ -312,7 +317,7 @@ const Dashboard = ({ videoHistory = [] }) => {
               <AnimatedNumber value={metrics.summariesGenerated} />
             </div>
             <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)', marginTop: '0.35rem' }}>
-              Generated via Gemini 2.5 Flash
+              Generated via Grok / Groq AI
             </div>
           </div>
 
@@ -407,7 +412,12 @@ const Dashboard = ({ videoHistory = [] }) => {
           )}
         </div>
 
-        {recentVideos.length === 0 ? (
+        {videosLoading && recentVideos.length === 0 ? (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1.25rem' }}>
+            <VideoCardSkeleton />
+            <VideoCardSkeleton />
+          </div>
+        ) : recentVideos.length === 0 ? (
           <div
             className="lumio-card"
             style={{

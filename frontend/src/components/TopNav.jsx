@@ -1,10 +1,38 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, Moon, Sun, Menu, X, Sparkles } from 'lucide-react';
+import { Search, Moon, Sun, Menu, X, LogOut, Settings, ChevronDown } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 
 const TopNav = ({ toggleMobileMenu, isMobileOpen }) => {
   const navigate = useNavigate();
+  const { user, logout } = useAuth();
   const [searchQuery, setSearchQuery] = useState('');
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const profileRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (profileRef.current && !profileRef.current.contains(e.target)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const handleLogout = async () => {
+    setProfileMenuOpen(false);
+    await logout();
+    navigate('/', { replace: true });
+  };
+
+  const displayName = user?.displayName || user?.email?.split('@')[0] || 'User';
+  const initials = displayName
+    .split(' ')
+    .map((p) => p[0])
+    .join('')
+    .toUpperCase()
+    .slice(0, 2);
   
   // Theme state
   const [isDark, setIsDark] = useState(() => {
@@ -166,12 +194,141 @@ const TopNav = ({ toggleMobileMenu, isMobileOpen }) => {
             <Moon size={18} style={{ color: 'var(--color-primary)' }} />
           )}
         </button>
+
+        {/* User Profile Dropdown */}
+        {user && (
+          <div ref={profileRef} style={{ position: 'relative' }}>
+            <button
+              type="button"
+              onClick={() => setProfileMenuOpen((prev) => !prev)}
+              aria-label="User profile menu"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.55rem',
+                padding: '0.3rem 0.6rem 0.3rem 0.35rem',
+                borderRadius: 'var(--radius-full)',
+                background: 'var(--color-bg)',
+                border: '1px solid var(--color-border)',
+                color: 'var(--color-text-primary)',
+              }}
+            >
+              {user.photoURL ? (
+                <img
+                  src={user.photoURL}
+                  alt={displayName}
+                  style={{ width: '30px', height: '30px', borderRadius: '50%', objectFit: 'cover' }}
+                />
+              ) : (
+                <span
+                  style={{
+                    width: '30px',
+                    height: '30px',
+                    borderRadius: '50%',
+                    background: 'var(--gradient-primary)',
+                    color: '#FFFFFF',
+                    fontSize: '0.75rem',
+                    fontWeight: 700,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  {initials}
+                </span>
+              )}
+              <span
+                className="topnav-user-name"
+                style={{ fontSize: '0.84rem', fontWeight: 600, maxWidth: '130px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+              >
+                {displayName}
+              </span>
+              <ChevronDown size={14} color="var(--color-text-muted)" />
+            </button>
+
+            {profileMenuOpen && (
+              <div
+                style={{
+                  position: 'absolute',
+                  right: 0,
+                  top: 'calc(100% + 0.5rem)',
+                  width: '230px',
+                  background: 'var(--color-surface)',
+                  border: '1px solid var(--color-border)',
+                  borderRadius: 'var(--radius)',
+                  boxShadow: 'var(--shadow-lg)',
+                  padding: '0.5rem',
+                  zIndex: 60,
+                }}
+              >
+                <div style={{ padding: '0.6rem 0.75rem', borderBottom: '1px solid var(--color-border-subtle)', marginBottom: '0.35rem' }}>
+                  <div style={{ fontSize: '0.88rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                    {displayName}
+                  </div>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', wordBreak: 'break-all' }}>
+                    {user.email}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileMenuOpen(false);
+                    navigate('/settings');
+                  }}
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.6rem',
+                    padding: '0.55rem 0.75rem',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'transparent',
+                    color: 'var(--color-text-primary)',
+                    fontSize: '0.86rem',
+                    fontWeight: 600,
+                    textAlign: 'left',
+                  }}
+                >
+                  <Settings size={15} color="var(--color-text-secondary)" />
+                  <span>Settings</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.6rem',
+                    padding: '0.55rem 0.75rem',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'transparent',
+                    color: '#EF4444',
+                    fontSize: '0.86rem',
+                    fontWeight: 600,
+                    textAlign: 'left',
+                  }}
+                >
+                  <LogOut size={15} />
+                  <span>Log out</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <style>{`
         @media (max-width: 900px) {
           .mobile-menu-btn {
             display: flex !important;
+          }
+        }
+        @media (max-width: 600px) {
+          .topnav-user-name {
+            display: none !important;
           }
         }
       `}</style>

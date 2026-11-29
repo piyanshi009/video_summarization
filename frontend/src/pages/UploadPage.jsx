@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { authFetch } from '../utils/api';
 import { 
   UploadCloud, 
   FileVideo, 
@@ -90,10 +91,10 @@ const UploadPage = ({ setVideoHistory }) => {
       }, 3500);
 
       const stageTimer2 = setTimeout(() => {
-        setLoadingStage('Generating structured AI summary with Gemini…');
+        setLoadingStage('Generating structured AI summary…');
       }, 9000);
 
-      const response = await fetch('http://127.0.0.1:8000/upload', {
+      const response = await authFetch('/upload', {
         method: 'POST',
         body: form,
       });

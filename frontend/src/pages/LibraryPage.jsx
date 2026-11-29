@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { authFetch } from '../utils/api';
 import { 
   Film, 
   Search, 
@@ -15,7 +16,7 @@ import {
   MessageSquareText
 } from 'lucide-react';
 
-const LibraryPage = ({ videoHistory = [], setVideoHistory }) => {
+const LibraryPage = ({ videoHistory = [], setVideoHistory, videosLoading = false }) => {
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -61,11 +62,22 @@ const LibraryPage = ({ videoHistory = [], setVideoHistory }) => {
     }
   };
 
-  const deleteVideo = (id, filename) => {
+  const deleteVideo = async (id, filename) => {
     if (window.confirm(`Are you sure you want to remove "${filename}" from your library?`)) {
-      const updated = videoHistory.filter((v) => v.video_id !== id);
-      if (setVideoHistory) {
-        setVideoHistory(updated);
+      try {
+        const res = await authFetch(`/videos/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.detail || 'Failed to delete video');
+        }
+        const updated = videoHistory.filter((v) => v.video_id !== id);
+        if (setVideoHistory) {
+          setVideoHistory(updated);
+        }
+      } catch (err) {
+        alert(err.message || 'Could not delete video.');
       }
     }
   };
@@ -170,7 +182,18 @@ const LibraryPage = ({ videoHistory = [], setVideoHistory }) => {
       </div>
 
       {/* Video Cards Grid */}
-      {filteredVideos.length === 0 ? (
+      {videosLoading && videoHistory.length === 0 ? (
+        <div
+          className="lumio-card"
+          style={{
+            padding: '3.5rem 1.5rem',
+            textAlign: 'center',
+            color: 'var(--color-text-secondary)',
+          }}
+        >
+          Loading your video library…
+        </div>
+      ) : filteredVideos.length === 0 ? (
         <div
           className="lumio-card"
           style={{

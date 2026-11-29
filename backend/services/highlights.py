@@ -1,7 +1,7 @@
 import re
 
 def _extract_json(raw: str) -> str:
-    """Extract a JSON object from a possibly Markdown‑wrapped Gemini response.
+    """Extract a JSON object from a possibly Markdown-wrapped AI response.
     Handles cases like:
         ```json
         {"highlights": [...]} 
@@ -11,7 +11,7 @@ def _extract_json(raw: str) -> str:
     """
     raw = raw.strip()
     if not raw:
-        raise ValueError("Gemini returned an empty response")
+        raise ValueError("AI returned an empty response")
     # Try to find a code fence first
     fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", raw, re.IGNORECASE)
     if fence_match:
@@ -55,7 +55,7 @@ def _load_highlights(video_id: str) -> dict | None:
     return None
 
 def _format_transcript_text(segments: list) -> str:
-    """Create a single string from transcript segments for Gemini prompt."""
+    """Create a single string from transcript segments for AI prompt."""
     return "\n".join(
         f"[{seg['start']}s - {seg['end']}s] {seg['text']}" for seg in segments
     )
@@ -73,7 +73,7 @@ def generate_highlights(video_id: str, force: bool = False) -> dict:
     if not segments:
         raise HTTPException(status_code=400, detail="Transcript is empty")
     transcript_text = _format_transcript_text(segments)
-    # Prompt that asks Gemini to return JSON of highlights with required fields.
+    # Prompt that asks AI to return JSON of highlights with required fields.
     prompt = (
         "You are an AI that extracts valuable video highlights from a transcript. "
         "Return a JSON object with a key `highlights` that maps to an array of highlight objects. "
@@ -103,21 +103,21 @@ def generate_highlights(video_id: str, force: bool = False) -> dict:
     )
     try:
         raw_response = generate_content(prompt)
-        # Extract possible JSON from Gemini response (may be wrapped in markdown fences)
+        # Extract possible JSON from AI response (may be wrapped in markdown fences)
         try:
             json_str = _extract_json(raw_response)
         except ValueError as ve:
-            raise HTTPException(status_code=500, detail=f"Gemini returned empty response: {ve}")
+            raise HTTPException(status_code=500, detail=f"AI returned empty response: {ve}")
         try:
             data = json.loads(json_str)
         except json.JSONDecodeError as jde:
-            raise HTTPException(status_code=500, detail=f"Failed to parse Gemini JSON: {jde.msg}")
+            raise HTTPException(status_code=500, detail=f"Failed to parse AI JSON: {jde.msg}")
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to parse Gemini highlights: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to parse AI highlights: {e}")
     # The response may be a dict with 'highlights' key or directly a list.
     highlights = data.get("highlights") if isinstance(data, dict) else data
     if not isinstance(highlights, list):
-        raise HTTPException(status_code=500, detail="Gemini did not return a highlights list")
+        raise HTTPException(status_code=500, detail="AI did not return a highlights list")
     # Validate each highlight.
     validated = []
     for h in highlights:

@@ -279,7 +279,7 @@ const SettingsPage = ({ videoHistory = [], setVideoHistory }) => {
               <span className="lumio-badge lumio-badge-primary">Local Engine</span>
             </div>
 
-            {/* Gemini Pro Reasoning */}
+            {/* AI Reasoning Engine */}
             <div
               style={{
                 padding: '1rem 1.25rem',
@@ -296,10 +296,10 @@ const SettingsPage = ({ videoHistory = [], setVideoHistory }) => {
                   Cognitive & Study Synthesis
                 </div>
                 <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)' }}>
-                  Google Gemini 2.5 Flash API with exponential backoff retry
+                  Groq / xAI Grok API with automatic fallback & exponential backoff retry
                 </div>
               </div>
-              <span className="lumio-badge lumio-badge-primary">Gemini 2.5</span>
+              <span className="lumio-badge lumio-badge-primary">Groq / Grok AI</span>
             </div>
           </div>
         </section>

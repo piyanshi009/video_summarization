@@ -1,6 +1,7 @@
 
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef, useCallback, useState } from "react";
 import { useParams, useSearchParams, useNavigate } from "react-router-dom";
+import { getAuthToken } from "../utils/api";
 
 const API_BASE =
   import.meta.env.VITE_REACT_APP_API_URL ||
@@ -16,6 +17,13 @@ export default function VideoPlayerPage() {
   const boundaryRef = useRef(null);
   const startRef = useRef(0);
   const endRef = useRef(0);
+  const [authToken, setAuthToken] = useState("");
+
+  useEffect(() => {
+    getAuthToken().then((tok) => {
+      if (tok) setAuthToken(tok);
+    });
+  }, []);
 
   const rawTime = searchParams.get("time");
   const rawEnd = searchParams.get("end");
@@ -159,7 +167,11 @@ export default function VideoPlayerPage() {
           background: "#000",
           display: "block",
         }}
-        src={`${API_BASE}/video/${videoId}`}
+        src={
+          authToken
+            ? `${API_BASE}/video/${encodeURIComponent(videoId)}?token=${encodeURIComponent(authToken)}`
+            : undefined
+        }
       />
 
       <p>Starting at: {time.toFixed(2)} seconds</p>

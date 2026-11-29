@@ -5,6 +5,8 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import FlashcardViewer from "../components/FlashcardViewer";
 import QuizViewer from "../components/EnhancedQuizViewer.jsx";
+import { useAuth } from "../context/AuthContext";
+import { authFetch } from "../utils/api";
 
 import {
   BookOpen,
@@ -27,9 +29,10 @@ const API_URL = "http://127.0.0.1:8000";
 // READ SAVED STUDY DATA
 // =========================================================
 
-function readStudyData() {
+function readStudyData(uid) {
   try {
-    const stored = localStorage.getItem("studyData");
+    const key = uid ? `studyData_${uid}` : "studyData";
+    const stored = localStorage.getItem(key);
 
     if (!stored) return {};
 
@@ -51,6 +54,7 @@ function readStudyData() {
 function StudySpace({ videoHistory = [] }) {
   const { videoId: routeVideoId } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
 
   const [selectedId, setSelectedId] = useState(() => {
     if (routeVideoId) return routeVideoId;
@@ -103,7 +107,7 @@ function StudySpace({ videoHistory = [] }) {
       return;
     }
 
-    const studyData = readStudyData();
+    const studyData = readStudyData(user?.uid);
     const savedContent = studyData[selectedId];
 
     setContent(
@@ -131,8 +135,8 @@ function StudySpace({ videoHistory = [] }) {
 
     try {
       // 1. Fetch the transcript for the selected video
-      const transcriptResponse = await fetch(
-        `${API_URL}/transcript/${videoId}`
+      const transcriptResponse = await authFetch(
+        `/transcript/${encodeURIComponent(videoId)}`
       );
 
       let transcriptData;
@@ -170,7 +174,7 @@ function StudySpace({ videoHistory = [] }) {
       }
 
       // 3. Send video ID, task, and transcript to the backend
-      const response = await fetch(`${API_URL}/study/generate`, {
+      const response = await authFetch(`/study/generate`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -205,8 +209,8 @@ function StudySpace({ videoHistory = [] }) {
         );
       }
 
-      // 4. Save generated content for this video
-      const studyData = readStudyData();
+      // 4. Save generated content for this video (user-scoped)
+      const studyData = readStudyData(user?.uid);
 
       studyData[videoId] = {
         ...(studyData[videoId] || {}),
@@ -214,8 +218,9 @@ function StudySpace({ videoHistory = [] }) {
       };
 
       try {
+        const storageKey = user?.uid ? `studyData_${user.uid}` : "studyData";
         localStorage.setItem(
-          "studyData",
+          storageKey,
           JSON.stringify(studyData)
         );
       } catch (storageError) {
@@ -656,7 +661,7 @@ function StudySpace({ videoHistory = [] }) {
                       fontSize: "0.92rem",
                     }}
                   >
-                    Gemini AI is analyzing the video transcript
+                    AI is analyzing the video transcript
                     and synthesizing personalized study material.
                   </p>
                 </div>
