@@ -103,6 +103,7 @@ function App() {
                 path="/results/:videoId"
                 element={<ResultsPage videoHistory={videoHistory} setVideoHistory={setVideoHistory} />}
               />
+              <Route path="/player/:videoId" element={<VideoPlayerPage />} />
               <Route
                 path="*"
                 element={
@@ -118,7 +119,6 @@ function App() {
                   </div>
                 }
               />
-              <Route path="/player/:videoId" element={<VideoPlayerPage />} />
             </Routes>
           </main>
         </div>

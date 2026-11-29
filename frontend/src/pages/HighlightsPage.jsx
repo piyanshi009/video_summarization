@@ -151,12 +151,18 @@ const HighlightsPage = ({ videoHistory = [] }) => {
   };
 
   // Jump to a highlight timestamp
-// Jump to a highlight timestamp
-const handleJumpToMoment = (highlight) => {
-  const time = Number(highlight.start_time) || 0;
+  const handleJumpToMoment = (highlight) => {
+    const time = Number(highlight.start_time ?? highlight.start) || 0;
+    let end = Number(highlight.end_time ?? highlight.end);
+    if (isNaN(end) || end <= time) {
+      if (highlight.duration && Number(highlight.duration) > 0) {
+        end = time + Number(highlight.duration);
+      }
+    }
 
-  navigate(`/player/${encodeURIComponent(videoId)}?time=${time}`);
-};
+    const query = end > time ? `?time=${time}&end=${end}` : `?time=${time}`;
+    navigate(`/player/${encodeURIComponent(videoId)}${query}`);
+  };
 
   // All hooks are declared before conditional rendering
   // ------------------------------------------------

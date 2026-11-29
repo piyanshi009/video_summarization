@@ -17,9 +17,12 @@ export default function VideoPlayerPage() {
   const startRef = useRef(0);
   const endRef = useRef(0);
 
-  const time = Math.max(0, Number(searchParams.get("time") || 0));
-  const endTime = Math.max(0, Number(searchParams.get("end") || 0));
-  const isHighlight = endTime > time;
+  const rawTime = searchParams.get("time");
+  const rawEnd = searchParams.get("end");
+
+  const time = rawTime !== null ? Math.max(0, parseFloat(rawTime) || 0) : 0;
+  const endTime = rawEnd !== null ? Math.max(0, parseFloat(rawEnd) || 0) : 0;
+  const isHighlight = rawEnd !== null && endTime > time;
 
   // =====================================================
   // SEEK TO THE SELECTED HIGHLIGHT
@@ -37,12 +40,10 @@ export default function VideoPlayerPage() {
 
     const startPlayback = () => {
       video.currentTime = time;
-
-      const handleSeeked = () => {
-        video.play().catch(() => {});
-      };
-
-      video.addEventListener("seeked", handleSeeked, { once: true });
+      const playPromise = video.play();
+      if (playPromise !== undefined) {
+        playPromise.catch(() => {});
+      }
     };
 
     if (video.readyState >= 1) {
@@ -69,7 +70,7 @@ export default function VideoPlayerPage() {
     const handleTimeUpdate = () => {
       const boundary = boundaryRef.current;
 
-      if (boundary !== null && video.currentTime >= boundary) {
+      if (boundary !== null && boundary > 0 && video.currentTime >= boundary) {
         video.pause();
         video.currentTime = boundary;
       }
@@ -97,14 +98,10 @@ export default function VideoPlayerPage() {
 
     video.pause();
     video.currentTime = startRef.current;
-
-    const handleSeeked = () => {
-      video.play().catch(() => {});
-    };
-
-    video.addEventListener("seeked", handleSeeked, {
-      once: true,
-    });
+    const playPromise = video.play();
+    if (playPromise !== undefined) {
+      playPromise.catch(() => {});
+    }
   }, []);
 
   // =====================================================
@@ -119,14 +116,10 @@ export default function VideoPlayerPage() {
 
     video.pause();
     video.currentTime = 0;
-
-    const handleSeeked = () => {
-      video.play().catch(() => {});
-    };
-
-    video.addEventListener("seeked", handleSeeked, {
-      once: true,
-    });
+    const playPromise = video.play();
+    if (playPromise !== undefined) {
+      playPromise.catch(() => {});
+    }
   }, []);
 
   // =====================================================

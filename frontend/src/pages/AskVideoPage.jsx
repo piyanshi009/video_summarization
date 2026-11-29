@@ -1,5 +1,6 @@
 
 import React, { useState, useEffect, useRef } from 'react';
+import { useParams } from 'react-router-dom';
 import {
   MessageSquareText,
   Send,
@@ -16,11 +17,14 @@ import remarkGfm from 'remark-gfm';
 const API_URL = 'http://127.0.0.1:8000';
 
 const AskVideoPage = ({ videoHistory = [] }) => {
-  const [selectedId, setSelectedId] = useState(
-    videoHistory.length > 0
+  const { videoId: routeVideoId } = useParams();
+
+  const [selectedId, setSelectedId] = useState(() => {
+    if (routeVideoId) return routeVideoId;
+    return videoHistory.length > 0
       ? videoHistory[videoHistory.length - 1]?.video_id || ''
-      : ''
-  );
+      : '';
+  });
 
   const [messages, setMessages] = useState([]);
   const [inputMessage, setInputMessage] = useState('');
@@ -29,10 +33,22 @@ const AskVideoPage = ({ videoHistory = [] }) => {
 
   const messagesEndRef = useRef(null);
 
+  // Synchronize route videoId if route parameter changes
+  useEffect(() => {
+    if (routeVideoId && routeVideoId !== selectedId) {
+      setSelectedId(routeVideoId);
+    }
+  }, [routeVideoId]);
+
   // Keep the selected video valid when videoHistory updates
   useEffect(() => {
     if (!videoHistory.length) {
       setSelectedId('');
+      return;
+    }
+
+    if (routeVideoId) {
+      setSelectedId(routeVideoId);
       return;
     }
 
@@ -43,7 +59,7 @@ const AskVideoPage = ({ videoHistory = [] }) => {
     if (!selectedId || !selectedExists) {
       setSelectedId(videoHistory[videoHistory.length - 1].video_id);
     }
-  }, [videoHistory, selectedId]);
+  }, [videoHistory, selectedId, routeVideoId]);
 
   const selectedVideo =
     videoHistory.find((video) => video.video_id === selectedId) ||
@@ -115,6 +131,13 @@ const AskVideoPage = ({ videoHistory = [] }) => {
     setError('');
 
     try {
+      let transcriptText = '';
+      if (typeof selectedVideo?.transcript === 'string') {
+        transcriptText = selectedVideo.transcript;
+      } else if (Array.isArray(selectedVideo?.transcript)) {
+        transcriptText = selectedVideo.transcript.map((s) => s.text || '').join(' ').trim();
+      }
+
       const response = await fetch(`${API_URL}/chat`, {
         method: 'POST',
         headers: {
@@ -123,6 +146,7 @@ const AskVideoPage = ({ videoHistory = [] }) => {
         body: JSON.stringify({
           video_id: selectedId,
           message: text,
+          transcript: transcriptText,
         }),
       });
 
@@ -138,10 +162,16 @@ const AskVideoPage = ({ videoHistory = [] }) => {
         throw new Error(data?.detail || 'Failed to fetch AI response.');
       }
 
+      const replyText = data?.reply || data?.response || data?.message || data?.answer;
+
+      if (!replyText || !replyText.trim()) {
+        throw new Error('AI returned an empty response.');
+      }
+
       const assistantMsg = {
         id: (Date.now() + 1).toString(),
         sender: 'assistant',
-        text: data.reply || 'No answer returned from AI.',
+        text: replyText,
         time: new Date().toLocaleTimeString([], {
           hour: '2-digit',
           minute: '2-digit',

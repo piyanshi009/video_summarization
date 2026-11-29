@@ -32,7 +32,51 @@ function normalizeText(str) {
  * - Numbered Q&A lists and Term - Definition
  */
 export function parseFlashcards(raw) {
-  if (!raw || typeof raw !== 'string' || !raw.trim()) return [];
+  if (!raw) return [];
+
+  // Check if raw is already an array
+  if (Array.isArray(raw)) {
+    return raw
+      .map((c) => ({
+        question: (c.question || c.front || '').replace(/^[*_~`]+|[*_~`]+$/g, '').trim(),
+        answer: (c.answer || c.back || '').replace(/^[*_~`]+|[*_~`]+$/g, '').trim(),
+      }))
+      .filter((c) => c.question && c.answer);
+  }
+
+  // Check if raw is an object with cards/flashcards array
+  if (typeof raw === 'object' && Array.isArray(raw.flashcards || raw.cards)) {
+    return (raw.flashcards || raw.cards)
+      .map((c) => ({
+        question: (c.question || c.front || '').replace(/^[*_~`]+|[*_~`]+$/g, '').trim(),
+        answer: (c.answer || c.back || '').replace(/^[*_~`]+|[*_~`]+$/g, '').trim(),
+      }))
+      .filter((c) => c.question && c.answer);
+  }
+
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+
+  // Check if raw is a JSON string
+  try {
+    let candidate = raw.trim();
+    const fenceMatch = candidate.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+    if (fenceMatch) candidate = fenceMatch[1].trim();
+    if (candidate.startsWith('{') || candidate.startsWith('[')) {
+      const parsed = JSON.parse(candidate);
+      const list = Array.isArray(parsed) ? parsed : (parsed.flashcards || parsed.cards);
+      if (Array.isArray(list) && list.length > 0) {
+        return list
+          .map((c) => ({
+            question: (c.question || c.front || '').replace(/^[*_~`]+|[*_~`]+$/g, '').trim(),
+            answer: (c.answer || c.back || '').replace(/^[*_~`]+|[*_~`]+$/g, '').trim(),
+          }))
+          .filter((c) => c.question && c.answer);
+      }
+    }
+  } catch {
+    // Proceed to text parsing
+  }
+
   const text = normalizeText(raw).trim();
   const cards = [];
 

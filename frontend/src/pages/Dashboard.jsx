@@ -88,6 +88,39 @@ export function VideoCardSkeleton() {
 
 const Dashboard = ({ videoHistory = [] }) => {
   const navigate = useNavigate();
+  const [highlightsCreated, setHighlightsCreated] = useState(0);
+
+  // Fetch saved highlights for all processed videos
+  useEffect(() => {
+    const fetchHighlightsCount = async () => {
+      if (!videoHistory.length) {
+        setHighlightsCreated(0);
+        return;
+      }
+
+      const responses = await Promise.all(
+        videoHistory.map(async (video) => {
+          if (!video.video_id) return [];
+          try {
+            const res = await fetch(`http://127.0.0.1:8000/highlights/${video.video_id}`);
+            if (!res.ok) return [];
+            const data = await res.json();
+            return Array.isArray(data.highlights) ? data.highlights : [];
+          } catch (err) {
+            console.error(`Failed to fetch highlights for ${video.video_id}:`, err);
+            return [];
+          }
+        })
+      );
+
+      const total = responses.reduce((count, highlights) => count + highlights.length, 0);
+      setHighlightsCreated(total);
+    };
+
+
+    fetchHighlightsCount();
+  }, [videoHistory]);
+
 
   // Compute real application metrics from real data
   const metrics = useMemo(() => {
@@ -117,10 +150,10 @@ const Dashboard = ({ videoHistory = [] }) => {
     return {
       videosProcessed: totalVideos,
       summariesGenerated,
-      highlightsCreated: 0,
+      highlightsCreated,
       studyNotes: totalStudyNotes,
     };
-  }, [videoHistory]);
+  }, [videoHistory, highlightsCreated]);
 
   const recentVideos = useMemo(() => {
     return [...videoHistory].reverse().slice(0, 4);

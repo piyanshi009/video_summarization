@@ -365,7 +365,7 @@ const LibraryPage = ({ videoHistory = [], setVideoHistory }) => {
                   <div style={{ display: 'flex', gap: '0.5rem' }}>
                     <button
                       type="button"
-                      onClick={() => navigate('/study')}
+                      onClick={() => navigate(`/study/${encodeURIComponent(video.video_id)}`)}
                       className="lumio-btn-primary"
                       style={{
                         padding: '0.45rem 0.85rem',
@@ -378,7 +378,7 @@ const LibraryPage = ({ videoHistory = [], setVideoHistory }) => {
 
                     <button
                       type="button"
-                      onClick={() => navigate('/ask')}
+                      onClick={() => navigate(`/ask/${encodeURIComponent(video.video_id)}`)}
                       className="lumio-btn-secondary"
                       style={{
                         padding: '0.45rem 0.85rem',

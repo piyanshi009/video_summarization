@@ -16,16 +16,30 @@ def _extract_json(raw: str) -> str:
     raw = raw.strip()
     if not raw:
         raise ValueError("Gemini returned an empty response")
-    # Look for ```json ... ``` or ``` ... ```
     fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", raw, re.IGNORECASE)
     if fence_match:
         return fence_match.group(1).strip()
     return raw
 
+def _clean_text(text: str) -> str:
+    """Remove surrounding markdown formatting and bullet/number prefixes."""
+    if not text:
+        return ""
+    cleaned = str(text).strip()
+    # Strip markdown headers (e.g. ###, ##)
+    cleaned = re.sub(r"^#{1,6}\s+", "", cleaned)
+    # Strip question number prefixes like "1. ", "Q1: ", "**Question 1:**"
+    cleaned = re.sub(r"^(?:\*{1,3})?\s*(?:Question|Q)?\s*\d*[:.)-]?\s*(?:\*{1,3})?\s*", "", cleaned, flags=re.IGNORECASE)
+    # Strip phase/instruction lines at start if present
+    cleaned = re.sub(r"^(?:Phase|Part|Section)\s*\d+[:.-]?\s*.*?(?:\n+|$)", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"^(?:Instructions?|Directions?)[:.-]?\s*.*?(?:\n+|$)", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"^\*\*(.*)\*\*$", r"\1", cleaned)
+    return cleaned.strip("*_~`# \t\r\n")
+
 def _load_quiz(video_id: str) -> dict | None:
     quiz_path = OUTPUT_DIR / f"{video_id}_quiz.json"
     if quiz_path.exists():
-        with quiz_path.open() as f:
+        with quiz_path.open(encoding="utf-8") as f:
             return json.load(f)
     return None
 
@@ -40,55 +54,108 @@ def _load_transcript(video_id: str) -> dict:
     transcript_path = OUTPUT_DIR / f"{video_id}_transcript.json"
     if not transcript_path.exists():
         raise HTTPException(status_code=404, detail="Transcript not found for video_id")
-    with transcript_path.open() as f:
+    with transcript_path.open(encoding="utf-8") as f:
         return json.load(f)
 
 def _format_transcript_text(segments: list) -> str:
     """Create a single string from transcript segments for the Gemini prompt."""
-    return "\n".join(f"[{seg['start']}s - {seg['end']}s] {seg['text']}" for seg in segments)
+    return "\n".join(f"[{seg.get('start', 0)}s - {seg.get('end', 0)}s] {seg.get('text', '')}" for seg in segments)
 
 def _validate_and_normalize_questions(raw_questions: list) -> list:
-    """Validate each question dict and ensure four unique options.
-    Returns a list of normalized question dicts ready for storage.
+    """Validate each question dict, ensure separate question objects with clean options and correct answers.
+    Returns a list of normalized question dicts ready for storage and UI consumption.
     """
     normalized = []
     for raw in raw_questions:
-        # ensure required keys exist
-        required = ["question", "options", "correct_answer", "explanation", "difficulty", "topic"]
-        if not all(k in raw for k in required):
+        if not isinstance(raw, dict):
             continue
-        options = raw["options"]
-        if not isinstance(options, list) or len(options) != 4:
+
+        raw_q = raw.get("question") or raw.get("question_text") or raw.get("prompt") or ""
+        q_text = _clean_text(raw_q)
+        if not q_text or len(q_text) < 5:
             continue
-        # ensure options are unique strings
-        if len(set(map(str, options))) != 4:
+
+        # Skip if question text is an instruction or phase header
+        if re.match(r"^(?:phase|instructions?|part|quiz overview|multiple choice|true or false)\b", q_text, re.IGNORECASE) and len(q_text) < 40:
             continue
-        # correct_answer must be int 0-3
-        try:
-            ca = int(raw["correct_answer"])
-        except Exception:
+
+        raw_options = raw.get("options") or raw.get("choices") or []
+        if not isinstance(raw_options, list) or len(raw_options) < 2:
             continue
-        if ca < 0 or ca > 3:
+
+        # Clean options
+        options = []
+        for opt in raw_options:
+            if isinstance(opt, str):
+                cleaned_opt = _clean_text(re.sub(r"^[A-D][.)]\s*", "", opt, flags=re.IGNORECASE))
+                if cleaned_opt:
+                    options.append(cleaned_opt)
+            elif isinstance(opt, dict):
+                cleaned_opt = _clean_text(opt.get("text") or opt.get("option") or "")
+                if cleaned_opt:
+                    options.append(cleaned_opt)
+
+        if len(options) < 2:
             continue
-        # Randomise option order while keeping correct answer index accurate
-        paired = list(enumerate(options))
-        random.shuffle(paired)
-        new_options = [opt for _, opt in paired]
-        # find new index of the original correct answer
-        new_correct = next(i for i, (orig_idx, _) in enumerate(paired) if orig_idx == ca)
-        # Build normalized question
+
+        # Determine correct answer index
+        raw_ca = raw.get("correct_answer")
+        if raw_ca is None:
+            raw_ca = raw.get("answer") or raw.get("correct")
+
+        ca_idx = 0
+        if isinstance(raw_ca, int):
+            ca_idx = raw_ca
+        elif isinstance(raw_ca, str):
+            trimmed_ca = raw_ca.strip()
+            # If letter like "A", "B", "C", "D"
+            if len(trimmed_ca) == 1 and trimmed_ca.upper() in "ABCD":
+                ca_idx = ord(trimmed_ca.upper()) - ord("A")
+            elif trimmed_ca.isdigit():
+                ca_idx = int(trimmed_ca)
+            else:
+                # Match by text
+                matched = False
+                for i, opt in enumerate(options):
+                    if opt.lower() == trimmed_ca.lower():
+                        ca_idx = i
+                        matched = True
+                        break
+                if not matched:
+                    ca_idx = 0
+
+        # Clamp ca_idx
+        if ca_idx < 0 or ca_idx >= len(options):
+            ca_idx = 0
+
+        explanation = _clean_text(raw.get("explanation") or raw.get("rationale") or "")
+        difficulty = str(raw.get("difficulty", "Medium")).strip().capitalize()
+        if difficulty not in ("Easy", "Medium", "Hard"):
+            difficulty = "Medium"
+        topic = _clean_text(raw.get("topic") or "General") or "General"
+
+        formatted_options = [
+            {
+                "label": chr(65 + i),
+                "text": opt,
+                "isCorrect": (i == ca_idx)
+            }
+            for i, opt in enumerate(options)
+        ]
+
         normalized.append({
             "id": str(uuid.uuid4()),
-            "question": raw["question"].strip(),
-            "options": [{"text": opt, "isCorrect": i == new_correct} for i, opt in enumerate(new_options)],
-            "correct_answer": new_correct,
-            "explanation": raw["explanation"].strip(),
-            "difficulty": raw["difficulty"].strip().capitalize(),
-            "topic": raw["topic"].strip(),
+            "question": q_text,
+            "options": formatted_options,
+            "correct_answer": ca_idx,
+            "explanation": explanation,
+            "difficulty": difficulty,
+            "topic": topic,
         })
+
     return normalized
 
-def generate_quiz(video_id: str, force: bool = False) -> dict:
+def generate_quiz(video_id: str, force: bool = False, transcript_text: str = None) -> dict:
     """Generate an MCQ quiz for the given video.
     If a quiz already exists and force is False, the cached version is returned.
     """
@@ -96,42 +163,53 @@ def generate_quiz(video_id: str, force: bool = False) -> dict:
         existing = _load_quiz(video_id)
         if existing:
             return existing
-    # Load transcript
-    transcript = _load_transcript(video_id)
-    segments = transcript.get("segments", [])
-    if not segments:
+
+    # Determine transcript text
+    if not transcript_text or not transcript_text.strip():
+        transcript = _load_transcript(video_id)
+        segments = transcript.get("segments", [])
+        if segments:
+            transcript_text = _format_transcript_text(segments)
+        elif transcript.get("transcript"):
+            transcript_text = transcript.get("transcript")
+        elif transcript.get("full_text"):
+            transcript_text = transcript.get("full_text")
+
+    if not transcript_text or not transcript_text.strip():
         raise HTTPException(status_code=400, detail="Transcript is empty")
-    transcript_text = _format_transcript_text(segments)
-    # Build prompt – ask Gemini for structured JSON
+
     prompt = (
-        "You are an AI that creates high‑quality multiple‑choice quiz questions from a video transcript. "
-        "Generate a JSON object with a key `questions` that maps to an array of question objects. "
-        "Each question object must contain exactly the following fields:\n"
-        "- `question`: a concise question string (no answer or explanation).\n"
-        "- `options`: an array of **four** unique answer strings.\n"
-        "- `correct_answer`: the **0‑based** index of the correct option (integer 0‑3).\n"
-        "- `explanation`: a short explanation why the correct answer is right.\n"
-        "- `difficulty`: one of `Easy`, `Medium`, `Hard` (choose based on content complexity).\n"
-        "- `topic`: a short label describing the subject of the question.\n"
-        "Do NOT include any markdown, headings, or additional fields. Return ONLY valid JSON.\n\n"
-        f"Transcript:\n{transcript_text}\n\n"
-        "Create between 5 and 10 questions appropriate for the length of the transcript. "
-        "If the transcript is short, generate fewer questions, but never less than 3. "
-        "Make sure questions cover a mix of concepts, facts, and application scenarios.\n"
-        "Provide the JSON now."
+        "You are an AI that creates high-quality multiple-choice quiz questions from a video transcript.\n\n"
+        "Generate a JSON object with a key `questions` that contains an array of question objects.\n"
+        "Each question object MUST contain exactly these fields:\n"
+        "- `question`: concise, standalone question string. Do NOT include instructions, phase numbers, markdown headers, or answers inside this field.\n"
+        "- `options`: array of 4 unique answer strings (or 2 for True/False questions).\n"
+        "- `correct_answer`: 0-based integer index of the correct option (0, 1, 2, or 3).\n"
+        "- `explanation`: concise explanation of why the correct option is right.\n"
+        "- `difficulty`: 'Easy', 'Medium', or 'Hard'.\n"
+        "- `topic`: short topic label.\n\n"
+        "CRITICAL INSTRUCTIONS:\n"
+        "1. Every question must be a separate object.\n"
+        "2. Do NOT merge multiple questions into one.\n"
+        "3. Do NOT include markdown code fences or conversational text.\n"
+        "4. Return ONLY valid JSON adhering strictly to the format: {\"questions\": [...]}.\n\n"
+        f"Transcript:\n{transcript_text[:25000]}\n\n"
+        "Generate 5 to 8 questions now:"
     )
+
     try:
         raw_response = generate_content(prompt)
         json_str = _extract_json(raw_response)
         data = json.loads(json_str)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to generate quiz: {e}")
-    # Accept either {"questions": [...] } or raw list
+
     questions_raw = data.get("questions") if isinstance(data, dict) else data
     if not isinstance(questions_raw, list) or not questions_raw:
         raise HTTPException(status_code=500, detail="Gemini did not return a valid questions list")
-    # Validate and normalise
+
     questions = _validate_and_normalize_questions(questions_raw)
     if not questions:
         raise HTTPException(status_code=500, detail="No valid quiz questions could be parsed")
+
     return _save_quiz(video_id, questions)

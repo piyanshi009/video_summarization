@@ -8,7 +8,119 @@ import remarkGfm from 'remark-gfm';
  */
 function cleanLine(line) {
   if (!line) return '';
-  return line.replace(/^[*_~`#]+|[*_~`#]+$/g, '').trim();
+  return String(line).replace(/^[*_~`#]+|[*_~`#]+$/g, '').trim();
+}
+
+/**
+ * Utility to clean question text: strips leading numbers, question prefixes,
+ * phase descriptions, instructions, and markdown formatting.
+ */
+function cleanQuestionText(text) {
+  if (!text) return '';
+  let q = String(text).trim();
+  // Strip code fences or markdown blocks
+  q = q.replace(/^```[a-z]*\s*/i, '').replace(/\s*```$/i, '');
+  // Strip markdown headers (e.g. ###, ##, #)
+  q = q.replace(/^#{1,6}\s+/, '');
+  // Strip leading question markers: "1.", "1)", "Question 1:", "Q1:", "**Question 1:**"
+  q = q.replace(/^(?:\*{1,3})?\s*(?:Question|Q)?\s*\d*[:.)-]?\s*(?:\*{1,3})?\s*/i, '');
+  // Strip phase/instruction lines at start if any leaked through:
+  q = q.replace(/^(?:Phase|Part|Section)\s*\d+[:.-]?\s*.*?(?:\n+|$)/i, '');
+  q = q.replace(/^(?:Instructions?|Directions?)[:.-]?\s*.*?(?:\n+|$)/i, '');
+  q = q.replace(/^\*\*(.*)\*\*$/, '$1').trim();
+  return q.replace(/^[*_~`#]+|[*_~`#]+$/g, '').trim();
+}
+
+/**
+ * Normalize an array of question objects (from JSON or parsed markdown)
+ * ensuring every question is an independent, valid object with proper options.
+ */
+function normalizeQuestionsArray(rawList) {
+  if (!Array.isArray(rawList)) return [];
+
+  const questions = [];
+
+  rawList.forEach((item, index) => {
+    if (!item) return;
+
+    let qText = cleanQuestionText(item.question || item.question_text || item.title || item.prompt || '');
+    if (!qText || qText.length < 4) return;
+
+    // Filter out if qText is purely an instruction/phase header
+    if (/^(?:phase|instructions?|part|quiz overview|multiple choice|true or false)\b/i.test(qText) && qText.length < 50) {
+      return;
+    }
+
+    const rawOptions = item.options || item.choices || [];
+    let options = [];
+    let correctIndex = -1;
+
+    // Determine correct index from item.correct_answer or item.correct or item.answer
+    if (typeof item.correct_answer === 'number') {
+      correctIndex = item.correct_answer;
+    } else if (typeof item.correct_answer === 'string') {
+      const matchLetter = item.correct_answer.trim().match(/^[A-D]$/i);
+      if (matchLetter) {
+        correctIndex = matchLetter[0].toUpperCase().charCodeAt(0) - 65;
+      } else {
+        const num = parseInt(item.correct_answer, 10);
+        if (!isNaN(num)) {
+          correctIndex = num;
+        }
+      }
+    }
+
+    if (Array.isArray(rawOptions)) {
+      options = rawOptions.map((opt, optIdx) => {
+        let optText = '';
+        let optIsCorrect = false;
+
+        if (typeof opt === 'string') {
+          optText = cleanLine(opt.replace(/^[A-D][.)]\s*/i, ''));
+          optIsCorrect = (correctIndex === optIdx) || (item.correct_answer && optText.toLowerCase() === String(item.correct_answer).trim().toLowerCase());
+        } else if (opt && typeof opt === 'object') {
+          optText = cleanLine(opt.text || opt.title || opt.option || '');
+          optIsCorrect = Boolean(opt.isCorrect || opt.is_correct || opt.correct || (correctIndex === optIdx));
+        }
+
+        return {
+          label: String.fromCharCode(65 + optIdx),
+          text: optText,
+          isCorrect: optIsCorrect,
+        };
+      }).filter((o) => o.text.length > 0);
+    }
+
+    // If no option was marked correct but we have a valid correctIndex
+    if (correctIndex >= 0 && correctIndex < options.length && !options.some((o) => o.isCorrect)) {
+      options[correctIndex].isCorrect = true;
+    }
+
+    // Explanation
+    let explanation = cleanLine(item.explanation || item.rationale || '');
+
+    // Raw answer text for reveal mode or summary
+    let rawAnswer = item.rawAnswer || item.answer || '';
+    if (!rawAnswer && options.length > 0) {
+      const correctOpt = options.find((o) => o.isCorrect);
+      if (correctOpt) {
+        rawAnswer = `${correctOpt.label}) ${correctOpt.text}`;
+      }
+    }
+
+    questions.push({
+      id: item.id || `q-${index + 1}`,
+      question: qText,
+      options,
+      correct_answer: options.findIndex((o) => o.isCorrect),
+      explanation,
+      rawAnswer: String(rawAnswer),
+      topic: item.topic || 'General',
+      difficulty: item.difficulty || 'Medium',
+    });
+  });
+
+  return questions;
 }
 
 /**
@@ -78,9 +190,9 @@ function parseSplitSections(qSection, aSection) {
   for (const raw of qLines) {
     const line = raw.trim();
     if (!line || line === '---' || line === '***') continue;
-    // Skip section headers like "**Questions:**" or quiz titles
-    if (/^(?:\*{1,3}|#{1,4})?\s*questions?:?\s*(?:\*{1,3})?$/i.test(line)) continue;
-    if (/^(?:\*{1,3}|#{1,4})?.*quiz.*(?:\*{1,3})?$/i.test(line) && !itemRegex.test(line)) continue;
+    // Skip section headers like "**Questions:**" or quiz titles or phase instructions
+    if (/^(?:\*{1,3}|#{1,4})?\s*(?:questions?|phase|instructions?):?\s*(?:\*{1,3})?$/i.test(line)) continue;
+    if (/^(?:\*{1,3}|#{1,4})?.*(?:quiz|instructions?).*(?:\*{1,3})?$/i.test(line) && !itemRegex.test(line)) continue;
 
     const match = line.match(itemRegex);
     if (match) {
@@ -142,9 +254,7 @@ function parseSplitSections(qSection, aSection) {
       }
     }
 
-    // Clean question formatting
-    questionText = questionText.replace(/^\*\*(.*)\*\*$/, '$1').trim();
-    questionText = questionText.replace(/^(?:Question|Q)\s*\d*[:.]?\s*/i, '').trim();
+    questionText = cleanQuestionText(questionText);
 
     const rawAns = answerMap.get(qNum) || answerMap.get(idx + 1) || '';
     const cleanAns = rawAns
@@ -184,6 +294,9 @@ function parseInlineQuestions(text) {
     const line = raw.trim();
     if (!line || line === '---' || line === '***') continue;
 
+    // Skip preambles, instructions, and phase headers
+    if (/^(?:phase|instructions?|directions?|part)\b/i.test(line) && !numStart.test(line)) continue;
+
     // Skip preamble before first question block
     if (!currentBlock.length && !hasHeadings && !numStart.test(line)) continue;
     if (!currentBlock.length && hasHeadings && !headingStart.test(line)) continue;
@@ -211,12 +324,7 @@ function parseInlineQuestions(text) {
   const questions = [];
 
   blocks.forEach((blk, idx) => {
-    let questionLine = blk[0]
-      .replace(/^#{1,4}\s+/, '')
-      .replace(/^\s*(?:\d+[\.)]|(?:Q|Question)\s*\d*[:.]?)\s+/i, '')
-      .replace(/^\*\*(.*)\*\*$/, '$1')
-      .replace(/^(?:Question|Q)\s*\d*[:.]?\s*/i, '')
-      .trim();
+    let questionLine = cleanQuestionText(blk[0]);
 
     const optionLines = [];
     let answer = '';
@@ -247,7 +355,7 @@ function parseInlineQuestions(text) {
       }
     }
 
-    questionLine = questionLine.replace(/^(?:Question|Q)\s*\d*[:.]?\s*/i, '').trim();
+    questionLine = cleanQuestionText(questionLine);
 
     if (!questionLine) return;
 
@@ -266,26 +374,63 @@ function parseInlineQuestions(text) {
 }
 
 /**
- * Universal quiz parser supporting sectioned, numbered, checklist, and plain Q&A formats.
+ * Universal quiz parser supporting structured JSON, sectioned, numbered, checklist, and plain Q&A formats.
  */
-export function parseQuiz(rawText) {
-  if (!rawText || typeof rawText !== 'string' || !rawText.trim()) {
+export function parseQuiz(rawInput) {
+  if (!rawInput) return [];
+
+  // 1. If it's already an array of question objects
+  if (Array.isArray(rawInput)) {
+    return normalizeQuestionsArray(rawInput);
+  }
+
+  // 2. If it's an object with a questions key
+  if (typeof rawInput === 'object') {
+    if (Array.isArray(rawInput.questions)) {
+      return normalizeQuestionsArray(rawInput.questions);
+    }
+  }
+
+  if (typeof rawInput !== 'string' || !rawInput.trim()) {
     return [];
   }
-  const text = rawText.trim();
 
-  // 1. Check for split Questions / Answers sections
+  const text = rawInput.trim();
+
+  // 3. Try parsing JSON (handling optional markdown fences)
+  try {
+    let candidate = text;
+    const fenceMatch = candidate.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+    if (fenceMatch) {
+      candidate = fenceMatch[1].trim();
+    }
+    if (candidate.startsWith('{') || candidate.startsWith('[')) {
+      const parsed = JSON.parse(candidate);
+      if (Array.isArray(parsed)) {
+        const norm = normalizeQuestionsArray(parsed);
+        if (norm.length > 0) return norm;
+      } else if (parsed && Array.isArray(parsed.questions)) {
+        const norm = normalizeQuestionsArray(parsed.questions);
+        if (norm.length > 0) return norm;
+      }
+    }
+  } catch {
+    // If JSON parsing fails, fall back gracefully to text parsing
+  }
+
+  // 4. Check for split Questions / Answers sections
   const sectionSplitRegex = /(?:^|\n)\s*(?:#{1,4}\s*|\*{1,3}|_{1,3})?\s*(?:Answers|Answer Key|Solutions)[:\s]*(?:\*{1,3}|_{1,3})?\s*(?:\n|$)/i;
   if (sectionSplitRegex.test(text)) {
     const parts = text.split(sectionSplitRegex);
     if (parts.length >= 2) {
       const parsed = parseSplitSections(parts[0], parts.slice(1).join('\n'));
-      if (parsed && parsed.length > 0) return parsed;
+      if (parsed && parsed.length > 0) return normalizeQuestionsArray(parsed);
     }
   }
 
-  // 2. Otherwise parse inline question blocks
-  return parseInlineQuestions(text);
+  // 5. Otherwise parse inline question blocks
+  const inlineParsed = parseInlineQuestions(text);
+  return normalizeQuestionsArray(inlineParsed);
 }
 
 /**

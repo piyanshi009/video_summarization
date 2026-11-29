@@ -113,11 +113,11 @@ const ResultsPage = ({ videoHistory = [] }) => {
         </div>
 
         <div style={{ display: 'flex', gap: '0.65rem' }}>
-          <Link to="/study" className="lumio-btn-primary" style={{ padding: '0.55rem 1rem', fontSize: '0.88rem' }}>
+          <Link to={`/study/${encodeURIComponent(video.video_id)}`} className="lumio-btn-primary" style={{ padding: '0.55rem 1rem', fontSize: '0.88rem' }}>
             <BookOpen size={16} />
             <span>Study Space</span>
           </Link>
-          <Link to="/ask" className="lumio-btn-secondary" style={{ padding: '0.55rem 1rem', fontSize: '0.88rem' }}>
+          <Link to={`/ask/${encodeURIComponent(video.video_id)}`} className="lumio-btn-secondary" style={{ padding: '0.55rem 1rem', fontSize: '0.88rem' }}>
             <MessageSquareText size={16} />
             <span>Ask Video</span>
           </Link>

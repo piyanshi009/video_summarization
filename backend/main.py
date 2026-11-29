@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from faster_whisper import WhisperModel
 
 from backend.services.summerizer import generate_summary, generate_content
+from backend.services.quiz import generate_quiz, _load_quiz
 
 
 # =========================================================
@@ -243,14 +244,96 @@ async def generate_study_material(request: dict = Body(...)):
         )
 
     if not transcript:
+        # Attempt to load from saved transcript if missing
+        transcript_file = OUTPUT_DIR / f"{video_id}_transcript.json"
+        if transcript_file.exists():
+            try:
+                with open(transcript_file, "r", encoding="utf-8") as f:
+                    t_data = json.load(f)
+                    if isinstance(t_data, dict):
+                        if "segments" in t_data and isinstance(t_data["segments"], list):
+                            transcript = " ".join(seg.get("text", "") for seg in t_data["segments"]).strip()
+                        elif "transcript" in t_data:
+                            if isinstance(t_data["transcript"], list):
+                                transcript = " ".join(seg.get("text", "") for seg in t_data["transcript"]).strip()
+                            elif isinstance(t_data["transcript"], str):
+                                transcript = t_data["transcript"]
+            except Exception:
+                pass
+
+    if not transcript:
         raise HTTPException(
             status_code=400,
             detail="transcript is required"
         )
 
-    prompt = f"""
-You are an educational AI assistant.
+    # Dedicated structured handling for AI Quiz
+    if task == "quiz":
+        try:
+            quiz_result = generate_quiz(video_id=video_id, force=True, transcript_text=transcript)
+            return {
+                "video_id": video_id,
+                "task": task,
+                "content": json.dumps(quiz_result, ensure_ascii=False)
+            }
+        except Exception as e:
+            print("Quiz generation error:", e)
+            raise HTTPException(
+                status_code=500,
+                detail=f"Quiz generation failed: {str(e)}"
+            )
 
+    # Task-specific prompts for high quality notes, flashcards, and revision sheet
+    if task == "flashcards":
+        prompt = f"""You are an educational AI assistant.
+Based on the following video transcript, generate between 6 and 10 interactive flashcards for student learning.
+
+FORMAT REQUIREMENT:
+Format each flashcard strictly as follows:
+1. **Question:** [Clear, standalone question testing a core concept or term]
+**Answer:** [Clear, direct, and informative answer]
+
+2. **Question:** [Next question]
+**Answer:** [Next answer]
+
+RULES:
+- Do not combine questions and answers.
+- Do not output preambles or conversational text.
+- Base questions entirely on the provided transcript.
+
+Transcript:
+{transcript[:25000]}
+"""
+    elif task == "notes":
+        prompt = f"""You are an educational AI assistant.
+Based on the following video transcript, generate comprehensive, beautifully structured Study Notes.
+
+Structure:
+# Study Notes
+## Overview & Learning Objectives
+## Core Concepts & Key Terms (bold keywords with definitions)
+## Detailed Topic Explanations (organized with clear bullet points and sub-headings)
+## Key Takeaways & Summary
+
+Transcript:
+{transcript[:25000]}
+"""
+    elif task == "revision":
+        prompt = f"""You are an educational AI assistant.
+Based on the following video transcript, generate an exam-ready Quick Revision Sheet.
+
+Structure:
+# Quick Revision Sheet
+## High-Yield Concepts at a Glance (bulleted summary)
+## Key Definitions & Terminology
+## Common Pitfalls & Key Distinctions
+## Quick Self-Check Questions & Answers
+
+Transcript:
+{transcript[:25000]}
+"""
+    else:
+        prompt = f"""You are an educational AI assistant.
 Based on the following video transcript, generate {task}.
 
 Make the output:
@@ -261,7 +344,7 @@ Make the output:
 - Based only on the provided transcript
 
 Transcript:
-{transcript}
+{transcript[:25000]}
 """
 
     try:
@@ -278,6 +361,17 @@ Transcript:
             status_code=500,
             detail=f"Study material generation failed: {str(e)}"
         )
+
+
+@app.get("/quiz/{video_id}")
+async def get_quiz(video_id: str):
+    existing = _load_quiz(video_id)
+    if not existing:
+        return {
+            "video_id": video_id,
+            "questions": []
+        }
+    return existing
 
 
 # =========================================================
@@ -359,14 +453,37 @@ async def chat(request: dict = Body(...)):
             detail="Message is required"
         )
 
-    prompt = f"""
-You are Lumio AI, an intelligent video learning assistant.
+    # If transcript is empty in request, load it from disk using video_id
+    if not transcript and video_id:
+        transcript_file = OUTPUT_DIR / f"{video_id}_transcript.json"
+        if transcript_file.exists():
+            try:
+                with open(transcript_file, "r", encoding="utf-8") as f:
+                    t_data = json.load(f)
+                    if isinstance(t_data, dict):
+                        if "segments" in t_data and isinstance(t_data["segments"], list):
+                            transcript = " ".join(seg.get("text", "") for seg in t_data["segments"]).strip()
+                        elif "transcript" in t_data:
+                            if isinstance(t_data["transcript"], list):
+                                transcript = " ".join(seg.get("text", "") for seg in t_data["transcript"]).strip()
+                            elif isinstance(t_data["transcript"], str):
+                                transcript = t_data["transcript"]
+                        elif "full_text" in t_data and isinstance(t_data["full_text"], str):
+                            transcript = t_data["full_text"]
+            except Exception as e:
+                print(f"Error reading transcript for chat: {e}")
 
-Answer the user's question using the video transcript below.
-If the answer is not present in the transcript, clearly say so.
+    transcript_context = transcript[:25000] if transcript else (
+        "No transcript is available for this video yet. Inform the user that the video has not been transcribed yet."
+    )
 
-Transcript:
-{transcript}
+    prompt = f"""You are Lumio AI, an intelligent video learning assistant.
+
+Answer the user's question accurately and clearly using the video transcript below.
+If the answer is not present in the transcript, clearly state that the video content does not mention or cover that information, while still being helpful and concise.
+
+Video Transcript:
+{transcript_context}
 
 User question:
 {message}
@@ -378,7 +495,8 @@ User question:
         return {
             "video_id": video_id,
             "message": message,
-            "response": response
+            "response": response,
+            "reply": response
         }
 
     except Exception as e:

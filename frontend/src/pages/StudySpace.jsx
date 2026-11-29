@@ -1,5 +1,6 @@
 
 import React, { useState, useEffect, useRef } from "react";
+import { useParams, useNavigate } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import FlashcardViewer from "../components/FlashcardViewer";
@@ -48,7 +49,15 @@ function readStudyData() {
 // =========================================================
 
 function StudySpace({ videoHistory = [] }) {
-  const [selectedId, setSelectedId] = useState("");
+  const { videoId: routeVideoId } = useParams();
+  const navigate = useNavigate();
+
+  const [selectedId, setSelectedId] = useState(() => {
+    if (routeVideoId) return routeVideoId;
+    return videoHistory.length > 0
+      ? videoHistory[videoHistory.length - 1].video_id
+      : "";
+  });
   const [activeTab, setActiveTab] = useState("notes");
   const [content, setContent] = useState({});
   const [loading, setLoading] = useState(false);
@@ -57,16 +66,26 @@ function StudySpace({ videoHistory = [] }) {
   const selectedIdRef = useRef("");
 
   // =======================================================
-  // AUTO SELECT VIDEO
+  // AUTO SELECT VIDEO & SYNC WITH URL
   // =======================================================
 
   useEffect(() => {
+    if (routeVideoId && routeVideoId !== selectedId) {
+      setSelectedId(routeVideoId);
+    }
+  }, [routeVideoId]);
+
+  useEffect(() => {
+    if (routeVideoId) {
+      setSelectedId(routeVideoId);
+      return;
+    }
     if (!selectedId && videoHistory.length > 0) {
       setSelectedId(
         videoHistory[videoHistory.length - 1].video_id
       );
     }
-  }, [videoHistory, selectedId]);
+  }, [videoHistory, selectedId, routeVideoId]);
 
   const selectedVideo = videoHistory.find(
     (video) => video.video_id === selectedId
@@ -445,8 +464,12 @@ function StudySpace({ videoHistory = [] }) {
                   id="video-select-dropdown"
                   value={selectedId}
                   onChange={(e) => {
-                    setSelectedId(e.target.value);
+                    const id = e.target.value;
+                    setSelectedId(id);
                     setError("");
+                    if (id) {
+                      navigate(`/study/${id}`);
+                    }
                   }}
                   style={{
                     width: "100%",

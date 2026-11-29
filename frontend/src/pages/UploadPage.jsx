@@ -111,16 +111,29 @@ const UploadPage = ({ setVideoHistory }) => {
       if (!response.ok) {
         throw new Error(data.detail || 'Upload processing failed.');
       }
+// Normalize video metadata so every page uses the same filename
+const originalFilename = data.filename || file.name;
 
-      setResult(data);
-      if (setVideoHistory) {
-        setVideoHistory((prev) => {
-          // Avoid duplicate entries
-          const filtered = prev.filter(v => v.video_id !== data.video_id);
-          return [...filtered, data];
-        });
-      }
-    } catch (err) {
+const normalizedVideo = {
+  ...data,
+  filename: originalFilename,
+  name: originalFilename,
+  title: originalFilename,
+  summary_generated: Boolean(data.summary && data.summary.trim()),
+};
+
+setResult(normalizedVideo);
+
+if (setVideoHistory) {
+  setVideoHistory((prev) => {
+    // Avoid duplicate entries
+    const filtered = prev.filter(
+      (v) => v.video_id !== normalizedVideo.video_id
+    );
+    return [...filtered, normalizedVideo];
+  });
+}
+}catch (err) {
       setError(err.message || 'Something went wrong during video processing.');
     } finally {
       setLoading(false);
