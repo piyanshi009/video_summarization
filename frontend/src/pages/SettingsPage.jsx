@@ -1,3 +1,4 @@
+
 import React, { useState, useEffect } from 'react';
 import { 
   Settings as SettingsIcon, 
@@ -11,19 +12,19 @@ import {
   Sparkles,
   RefreshCw
 } from 'lucide-react';
-
-const API_URL = 'http://127.0.0.1:8000';
+import { API_BASE, authFetch } from '../utils/api';
 
 const SettingsPage = ({ videoHistory = [], setVideoHistory }) => {
   const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'dark');
-  const [apiStatus, setApiStatus] = useState('checking'); // 'checking', 'connected', 'offline'
+  const [apiStatus, setApiStatus] = useState('checking');
   const [savedFeedback, setSavedFeedback] = useState(false);
 
   // Check API health
   const checkApiHealth = async () => {
     setApiStatus('checking');
+
     try {
-      const res = await fetch(`${API_URL}/`, { method: 'GET' });
+      const res = await authFetch('/');
       if (res.ok) {
         setApiStatus('connected');
       } else {
@@ -231,7 +232,7 @@ const SettingsPage = ({ videoHistory = [], setVideoHistory }) => {
                   FastAPI Backend Server
                 </div>
                 <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)', fontFamily: 'var(--font-mono)' }}>
-                  {API_URL}
+                  {API_BASE}
                 </div>
               </div>
 
