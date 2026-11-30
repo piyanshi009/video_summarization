@@ -1,0 +1,15 @@
+fastapi
+uvicorn
+python-multipart
+python-dotenv
+firebase-admin
+pydantic
+requests
+numpy
+pandas
+scikit-learn
+joblib
+faster-whisper
+ffmpeg-python
+google-generativeai
+openai
