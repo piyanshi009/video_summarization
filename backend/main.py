@@ -42,7 +42,9 @@ app = FastAPI(title="AI Video Summarizer")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        "https://video-summarization-lk5a.vercel.app",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
