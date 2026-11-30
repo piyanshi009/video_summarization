@@ -1,6 +1,15 @@
 .env
-venv/
+.env.*
+!.env.example
+
+firebase-service-account.json
+backend/firebase-service-account.json
+
 __pycache__/
 *.pyc
-data/uploads/
+
+node_modules/
+dist/
+
+uploads/
 outputs/

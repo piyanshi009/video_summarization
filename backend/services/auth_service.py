@@ -4,8 +4,11 @@ from typing import Dict, Any, Optional
 
 import firebase_admin
 from firebase_admin import auth as firebase_auth, credentials
-from fastapi import HTTPException, Request, status
+from fastapi import HTTPException, Request, status, Depends
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from dotenv import load_dotenv
+
+security = HTTPBearer(auto_error=False)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(PROJECT_ROOT / ".env")
@@ -71,7 +74,10 @@ def extract_bearer_token(request: Request) -> Optional[str]:
     return None
 
 
-async def get_current_user(request: Request) -> Dict[str, Any]:
+async def get_current_user(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)
+) -> Dict[str, Any]:
     """
     FastAPI dependency that verifies the Firebase ID token and returns
     the authenticated user's verified identity (uid, email, name).
@@ -84,7 +90,7 @@ async def get_current_user(request: Request) -> Dict[str, Any]:
             detail=_init_error or "Authentication service is not configured.",
         )
 
-    token = extract_bearer_token(request)
+    token = credentials.credentials if credentials else extract_bearer_token(request)
     if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

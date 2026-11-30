@@ -33,3 +33,6 @@ if (isFirebaseConfigured) {
 }
 
 export { app, auth, googleProvider };
+
+
+window.auth = auth;

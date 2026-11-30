@@ -40,5 +40,33 @@
     "summary": "**Overview**  \nThe video explains the second layer of a security system focused on real‑time protection and monitoring. It highlights how the system detects and mitigates specific attack vectors such as front‑running and sandwich attacks, and how it visualizes transaction activity through a dashboard.\n\n**Key Points**  \n- **Real‑time protection**: The second layer operates continuously, identifying attacks like front‑running or sandwich attacks.  \n- **Safe mode activation**: When an attack is detected, the system switches to safe mode, routing traffic through private relays to prevent bots from exploiting the vulnerability.  \n- **Dashboard visualization**: The dashboard is likened to an F1 pit wall, displaying every transaction’s status.  \n  - *Hair car* icons represent individual transactions.  \n  - *Flags* indicate signals: a green flag signals a safe transaction, while a red flag indicates an attack.  \n- **Simulation feature**: Users can run simulations to see how many potential attacks were avoided.\n\n**Conclusion**  \nPhase 2 of the system provides continuous, real‑time defense against front‑running and sandwich attacks, automatically engaging safe mode and offering a clear, visual dashboard for users to monitor transaction safety and review avoided threats.",
     "summary_generated": true,
     "summary_error": null
+  },
+  "bb84a442-908e-4d02-b4c4-7e597fc29f16": {
+    "video_id": "bb84a442-908e-4d02-b4c4-7e597fc29f16",
+    "user_id": "JkEqRlqzV7NF0VFc2L1JEWHsEEd2",
+    "filename": "WhatsApp Video 2026-08-12 at 12.56.51 AM.mp4",
+    "title": "WhatsApp Video 2026-08-12 at 12.56.51 AM.mp4",
+    "name": "WhatsApp Video 2026-08-12 at 12.56.51 AM.mp4",
+    "language": "en",
+    "duration": 39.72,
+    "upload_date": "2026-11-29T19:15:08.456671+00:00",
+    "status": "completed",
+    "summary": "**Overview**  \nThe video explains the second layer of a security system that provides real‑time protection and a dashboard for monitoring transactions. It highlights how the system detects specific attack types, activates safeguards, and offers a visual interface for users to track and simulate transaction safety.\n\n**Key Points**  \n- **Real‑time protection**: The second layer operates continuously, identifying attacks such as front‑running and sandwich attacks.  \n- **Safe mode activation**: When an attack is detected, the system switches to safe mode, routing traffic through private relays to prevent bots from exploiting the vulnerability.  \n- **Dashboard interface**: The dashboard is likened to an F1 pit wall, displaying the actions of every transaction.  \n  - *Hair car* icons represent individual transactions.  \n  - *Flags* indicate the status of each transaction: a green flag signals a safe transaction, while a red flag indicates an attack.  \n- **Simulation feature**: Users can view simulations to see how many potential attacks were avoided, providing insight into the system’s effectiveness.\n\n**Conclusion**  \nThe second layer of protection offers continuous, real‑time defense against common transaction attacks and provides a clear, visual dashboard for users to monitor and evaluate the safety of their transactions.",
+    "summary_generated": true,
+    "summary_error": null
+  },
+  "47fdc8b0-50ba-4c4d-9180-e9a2afaa2494": {
+    "video_id": "47fdc8b0-50ba-4c4d-9180-e9a2afaa2494",
+    "user_id": "JkEqRlqzV7NF0VFc2L1JEWHsEEd2",
+    "filename": "WhatsApp Video 2026-08-12 at 12.56.51 AM.mp4",
+    "title": "WhatsApp Video 2026-08-12 at 12.56.51 AM.mp4",
+    "name": "WhatsApp Video 2026-08-12 at 12.56.51 AM.mp4",
+    "language": "en",
+    "duration": 39.72,
+    "upload_date": "2026-11-29T19:24:14.978143+00:00",
+    "status": "completed",
+    "summary": "**Overview**  \nThe video explains the second layer of a security system that provides real‑time protection and a dashboard for monitoring transactions. It highlights how the system detects and mitigates specific attack types, such as front‑running and sandwich attacks, by activating a safe mode that routes traffic through private relays. The dashboard is compared to an F1 pit wall, visually representing each transaction and indicating whether it is safe or under attack.\n\n**Key Points**  \n- **Real‑time detection**: The system identifies attacks like front‑running and sandwich attacks as they occur.  \n- **Safe mode activation**: Upon detection, the system switches to safe mode, directing traffic through private relays to prevent bots from exploiting the attack.  \n- **Dashboard visualization**:  \n  - Transactions are shown as “hair cars.”  \n  - Flags indicate the status of each transaction.  \n  - A green flag means the transaction is safe; a red flag signals an attack.  \n- **Simulation feature**: Users can view simulations to see how many potential attacks were avoided.\n\n**Conclusion**  \nThe second layer of protection offers real‑time monitoring and automatic defense against common transaction attacks, while the dashboard provides clear, visual feedback on transaction safety and the effectiveness of the system’s protective measures.",
+    "summary_generated": true,
+    "summary_error": null
   }
 }
