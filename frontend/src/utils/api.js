@@ -1,15 +1,16 @@
 import { auth } from '../firebase';
 
 export const API_BASE =
-  import.meta.env.VITE_REACT_APP_API_URL ||
   import.meta.env.VITE_API_URL ||
-  'http://127.0.0.1:8000';
+  import.meta.env.VITE_REACT_APP_API_URL ||
+  'https://video-summarization-jvhm.onrender.com';
 
 /**
  * Retrieve the current Firebase ID token if a user is signed in.
  */
 export async function getAuthToken() {
   if (!auth?.currentUser) return null;
+
   try {
     return await auth.currentUser.getIdToken();
   } catch (err) {
@@ -20,7 +21,7 @@ export async function getAuthToken() {
 
 /**
  * Wrapper around fetch() that automatically attaches
- * `Authorization: Bearer <Firebase_ID_Token>` to every request.
+ * Authorization: Bearer <Firebase_ID_Token>
  */
 export async function authFetch(pathOrUrl, options = {}) {
   const url = pathOrUrl.startsWith('http')
