@@ -15,8 +15,6 @@ import {
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
-const API_URL = 'http://127.0.0.1:8000';
-
 const AskVideoPage = ({ videoHistory = [] }) => {
   const { videoId: routeVideoId } = useParams();
 
@@ -133,10 +131,14 @@ const AskVideoPage = ({ videoHistory = [] }) => {
 
     try {
       let transcriptText = '';
+
       if (typeof selectedVideo?.transcript === 'string') {
         transcriptText = selectedVideo.transcript;
       } else if (Array.isArray(selectedVideo?.transcript)) {
-        transcriptText = selectedVideo.transcript.map((s) => s.text || '').join(' ').trim();
+        transcriptText = selectedVideo.transcript
+          .map((s) => s.text || '')
+          .join(' ')
+          .trim();
       }
 
       const response = await authFetch(`/chat`, {
@@ -163,7 +165,11 @@ const AskVideoPage = ({ videoHistory = [] }) => {
         throw new Error(data?.detail || 'Failed to fetch AI response.');
       }
 
-      const replyText = data?.reply || data?.response || data?.message || data?.answer;
+      const replyText =
+        data?.reply ||
+        data?.response ||
+        data?.message ||
+        data?.answer;
 
       if (!replyText || !replyText.trim()) {
         throw new Error('AI returned an empty response.');
@@ -179,7 +185,9 @@ const AskVideoPage = ({ videoHistory = [] }) => {
         }),
         rag_enabled: Boolean(data?.rag_enabled),
         sources: Array.isArray(data?.sources) ? data.sources : [],
-        visual_sources: Array.isArray(data?.visual_sources) ? data.visual_sources : [],
+        visual_sources: Array.isArray(data?.visual_sources)
+          ? data.visual_sources
+          : [],
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
@@ -187,7 +195,8 @@ const AskVideoPage = ({ videoHistory = [] }) => {
       let message = err.message || 'Failed to send message.';
 
       if (err instanceof TypeError && /fetch/i.test(err.message)) {
-        message = `Cannot connect to backend server at ${API_URL}. Ensure FastAPI is running.`;
+        message =
+          'Cannot connect to the backend server. Please check your internet connection or try again.';
       }
 
       setError(message);
@@ -319,7 +328,10 @@ const AskVideoPage = ({ videoHistory = [] }) => {
                       key={video.video_id}
                       value={video.video_id}
                     >
-                      {video.filename || video.name || video.title || 'Untitled video'}
+                      {video.filename ||
+                        video.name ||
+                        video.title ||
+                        'Untitled video'}
                     </option>
                   ))}
                 </select>
@@ -530,6 +542,7 @@ const AskVideoPage = ({ videoHistory = [] }) => {
                       }}
                     >
                       <span>{msg.time}</span>
+
                       {isAssistant && msg.rag_enabled && (
                         <span
                           style={{
@@ -547,57 +560,118 @@ const AskVideoPage = ({ videoHistory = [] }) => {
                     </div>
 
                     {/* Expandable Citations / Sources */}
-                    {isAssistant && msg.sources && msg.sources.length > 0 && (
-                      <details
-                        style={{
-                          marginTop: '0.35rem',
-                          padding: '0.35rem 0.65rem',
-                          borderRadius: '8px',
-                          background: 'var(--color-surface)',
-                          border: '1px solid var(--color-border)',
-                          fontSize: '0.78rem',
-                          color: 'var(--color-text-secondary)',
-                          maxWidth: '100%',
-                        }}
-                      >
-                        <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--color-primary)' }}>
-                          🔍 Cited {msg.sources.length} video {msg.sources.length === 1 ? 'passage' : 'passages'}
-                          {msg.visual_sources && msg.visual_sources.length > 0 && ' • 🖼️ Visual Context'}
-                        </summary>
-                        <div style={{ marginTop: '0.4rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                          {msg.sources.map((s, sIdx) => (
-                            <div
-                              key={s.chunk_id || sIdx}
-                              style={{
-                                padding: '0.35rem 0.5rem',
-                                background: 'var(--color-bg)',
-                                borderRadius: '6px',
-                                borderLeft: '3px solid var(--color-primary)',
-                              }}
-                            >
-                              <div style={{ fontWeight: 700, fontSize: '0.75rem', color: 'var(--color-text-primary)' }}>
-                                [{s.start_timestamp}s - {s.end_timestamp}s] (relevance: {Math.round((s.score || 0) * 100)}%)
-                              </div>
-                              <div style={{ fontSize: '0.75rem', marginTop: '0.15rem', color: 'var(--color-text-muted)' }}>
-                                {s.text}
-                              </div>
-                            </div>
-                          ))}
-                          {msg.visual_sources && msg.visual_sources.length > 0 && (
-                            <div style={{ marginTop: '0.25rem', paddingTop: '0.25rem', borderTop: '1px solid var(--color-border)' }}>
-                              <div style={{ fontWeight: 700, fontSize: '0.75rem', color: 'var(--color-primary)' }}>
-                                🖼️ Visual Frames Referenced:
-                              </div>
-                              {msg.visual_sources.map((vs, vsIdx) => (
-                                <div key={vsIdx} style={{ fontSize: '0.75rem', marginTop: '0.15rem' }}>
-                                  • {vs.timestamp}s: {vs.slide_title || vs.visual_type} - {vs.summary}
+                    {isAssistant &&
+                      msg.sources &&
+                      msg.sources.length > 0 && (
+                        <details
+                          style={{
+                            marginTop: '0.35rem',
+                            padding: '0.35rem 0.65rem',
+                            borderRadius: '8px',
+                            background: 'var(--color-surface)',
+                            border: '1px solid var(--color-border)',
+                            fontSize: '0.78rem',
+                            color: 'var(--color-text-secondary)',
+                            maxWidth: '100%',
+                          }}
+                        >
+                          <summary
+                            style={{
+                              cursor: 'pointer',
+                              fontWeight: 600,
+                              color: 'var(--color-primary)',
+                            }}
+                          >
+                            🔍 Cited {msg.sources.length} video{' '}
+                            {msg.sources.length === 1
+                              ? 'passage'
+                              : 'passages'}
+                            {msg.visual_sources &&
+                              msg.visual_sources.length > 0 &&
+                              ' • 🖼️ Visual Context'}
+                          </summary>
+
+                          <div
+                            style={{
+                              marginTop: '0.4rem',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '0.35rem',
+                            }}
+                          >
+                            {msg.sources.map((s, sIdx) => (
+                              <div
+                                key={s.chunk_id || sIdx}
+                                style={{
+                                  padding: '0.35rem 0.5rem',
+                                  background: 'var(--color-bg)',
+                                  borderRadius: '6px',
+                                  borderLeft:
+                                    '3px solid var(--color-primary)',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    fontWeight: 700,
+                                    fontSize: '0.75rem',
+                                    color: 'var(--color-text-primary)',
+                                  }}
+                                >
+                                  [{s.start_timestamp}s - {s.end_timestamp}s]
+                                  (relevance: {Math.round(
+                                    (s.score || 0) * 100
+                                  )}%)
                                 </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </details>
-                    )}
+
+                                <div
+                                  style={{
+                                    fontSize: '0.75rem',
+                                    marginTop: '0.15rem',
+                                    color: 'var(--color-text-muted)',
+                                  }}
+                                >
+                                  {s.text}
+                                </div>
+                              </div>
+                            ))}
+
+                            {msg.visual_sources &&
+                              msg.visual_sources.length > 0 && (
+                                <div
+                                  style={{
+                                    marginTop: '0.25rem',
+                                    paddingTop: '0.25rem',
+                                    borderTop:
+                                      '1px solid var(--color-border)',
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      fontWeight: 700,
+                                      fontSize: '0.75rem',
+                                      color: 'var(--color-primary)',
+                                    }}
+                                  >
+                                    🖼️ Visual Frames Referenced:
+                                  </div>
+
+                                  {msg.visual_sources.map((vs, vsIdx) => (
+                                    <div
+                                      key={vsIdx}
+                                      style={{
+                                        fontSize: '0.75rem',
+                                        marginTop: '0.15rem',
+                                      }}
+                                    >
+                                      • {vs.timestamp}s: {vs.slide_title || vs.visual_type} -{' '}
+                                      {vs.summary}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                          </div>
+                        </details>
+                      )}
                   </div>
 
                   {/* User avatar */}
@@ -722,10 +796,12 @@ const AskVideoPage = ({ videoHistory = [] }) => {
                     transition: 'all var(--transition-fast)',
                   }}
                   onMouseEnter={(e) =>
-                    (e.currentTarget.style.borderColor = 'var(--color-primary)')
+                    (e.currentTarget.style.borderColor =
+                      'var(--color-primary)')
                   }
                   onMouseLeave={(e) =>
-                    (e.currentTarget.style.borderColor = 'var(--color-border)')
+                    (e.currentTarget.style.borderColor =
+                      'var(--color-border)')
                   }
                 >
                   {prompt}
