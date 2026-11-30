@@ -24,6 +24,7 @@ let googleProvider = null;
 if (isFirebaseConfigured) {
   app = initializeApp(firebaseConfig);
   auth = getAuth(app);
+
   googleProvider = new GoogleAuthProvider();
   googleProvider.setCustomParameters({ prompt: 'select_account' });
 } else {
@@ -33,6 +34,3 @@ if (isFirebaseConfigured) {
 }
 
 export { app, auth, googleProvider };
-
-
-window.auth = auth;

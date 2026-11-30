@@ -1,12 +1,6 @@
-
 import { useEffect, useRef, useCallback, useState } from "react";
 import { useParams, useSearchParams, useNavigate } from "react-router-dom";
-import { getAuthToken } from "../utils/api";
-
-const API_BASE =
-  import.meta.env.VITE_REACT_APP_API_URL ||
-  import.meta.env.VITE_API_URL ||
-  "http://127.0.0.1:8000";
+import { API_BASE, getAuthToken } from "../utils/api";
 
 export default function VideoPlayerPage() {
   const { videoId } = useParams();
@@ -17,6 +11,7 @@ export default function VideoPlayerPage() {
   const boundaryRef = useRef(null);
   const startRef = useRef(0);
   const endRef = useRef(0);
+
   const [authToken, setAuthToken] = useState("");
 
   useEffect(() => {
@@ -28,8 +23,12 @@ export default function VideoPlayerPage() {
   const rawTime = searchParams.get("time");
   const rawEnd = searchParams.get("end");
 
-  const time = rawTime !== null ? Math.max(0, parseFloat(rawTime) || 0) : 0;
-  const endTime = rawEnd !== null ? Math.max(0, parseFloat(rawEnd) || 0) : 0;
+  const time =
+    rawTime !== null ? Math.max(0, parseFloat(rawTime) || 0) : 0;
+
+  const endTime =
+    rawEnd !== null ? Math.max(0, parseFloat(rawEnd) || 0) : 0;
+
   const isHighlight = rawEnd !== null && endTime > time;
 
   // =====================================================
@@ -48,7 +47,9 @@ export default function VideoPlayerPage() {
 
     const startPlayback = () => {
       video.currentTime = time;
+
       const playPromise = video.play();
+
       if (playPromise !== undefined) {
         playPromise.catch(() => {});
       }
@@ -78,7 +79,11 @@ export default function VideoPlayerPage() {
     const handleTimeUpdate = () => {
       const boundary = boundaryRef.current;
 
-      if (boundary !== null && boundary > 0 && video.currentTime >= boundary) {
+      if (
+        boundary !== null &&
+        boundary > 0 &&
+        video.currentTime >= boundary
+      ) {
         video.pause();
         video.currentTime = boundary;
       }
@@ -106,7 +111,9 @@ export default function VideoPlayerPage() {
 
     video.pause();
     video.currentTime = startRef.current;
+
     const playPromise = video.play();
+
     if (playPromise !== undefined) {
       playPromise.catch(() => {});
     }
@@ -124,11 +131,23 @@ export default function VideoPlayerPage() {
 
     video.pause();
     video.currentTime = 0;
+
     const playPromise = video.play();
+
     if (playPromise !== undefined) {
       playPromise.catch(() => {});
     }
   }, []);
+
+  // =====================================================
+  // VIDEO SOURCE
+  // =====================================================
+
+  const videoSrc = authToken
+    ? `${API_BASE}/video/${encodeURIComponent(
+        videoId
+      )}?token=${encodeURIComponent(authToken)}`
+    : undefined;
 
   // =====================================================
   // UI
@@ -167,11 +186,7 @@ export default function VideoPlayerPage() {
           background: "#000",
           display: "block",
         }}
-        src={
-          authToken
-            ? `${API_BASE}/video/${encodeURIComponent(videoId)}?token=${encodeURIComponent(authToken)}`
-            : undefined
-        }
+        src={videoSrc}
       />
 
       <p>Starting at: {time.toFixed(2)} seconds</p>
