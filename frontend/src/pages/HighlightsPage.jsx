@@ -4,18 +4,10 @@ import { useNavigate, useParams } from "react-router-dom";
 import { Film, Loader2, Sparkles, Clock, Play } from "lucide-react";
 import { authFetch } from "../utils/api";
 
-const DEFAULT_API = "http://127.0.0.1:8000";
-
-const API_BASE =
-  import.meta.env.VITE_REACT_APP_API_URL ||
-  import.meta.env.VITE_API_URL ||
-  DEFAULT_API;
-
 const formatSec = (sec) => {
   const total = Math.max(0, Math.floor(Number(sec) || 0));
   const mins = Math.floor(total / 60);
   const secs = total % 60;
-
   return `${mins}:${String(secs).padStart(2, "0")}`;
 };
 
@@ -73,8 +65,8 @@ const HighlightsPage = ({ videoHistory = [] }) => {
       if (!response.ok) {
         throw new Error(
           data?.detail ||
-          data?.message ||
-          "Failed to load highlights."
+            data?.message ||
+            "Failed to load highlights."
         );
       }
 
@@ -120,8 +112,8 @@ const HighlightsPage = ({ videoHistory = [] }) => {
       if (!response.ok) {
         throw new Error(
           data?.detail ||
-          data?.message ||
-          `Highlight generation failed (${response.status}).`
+            data?.message ||
+            `Highlight generation failed (${response.status}).`
         );
       }
 
@@ -155,6 +147,7 @@ const HighlightsPage = ({ videoHistory = [] }) => {
   const handleJumpToMoment = (highlight) => {
     const time = Number(highlight.start_time ?? highlight.start) || 0;
     let end = Number(highlight.end_time ?? highlight.end);
+
     if (isNaN(end) || end <= time) {
       if (highlight.duration && Number(highlight.duration) > 0) {
         end = time + Number(highlight.duration);
@@ -166,7 +159,6 @@ const HighlightsPage = ({ videoHistory = [] }) => {
   };
 
   // All hooks are declared before conditional rendering
-  // ------------------------------------------------
 
   // Video selection screen
   if (!videoId) {
@@ -385,9 +377,7 @@ const HighlightsPage = ({ videoHistory = [] }) => {
               gap: "1rem",
             }}
           >
-            <h2>
-              {highlights.length} Highlights Found
-            </h2>
+            <h2>{highlights.length} Highlights Found</h2>
 
             <button
               className="lumio-btn-primary"
