@@ -70,6 +70,15 @@ function AppRoutes() {
   }, [user]);
 
   useEffect(() => {
+    // Remove legacy localStorage videoHistory so Firestore/backend is the sole source of truth
+    try {
+      localStorage.removeItem('videoHistory');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
     if (!authLoading) {
       fetchUserVideos();
     }
@@ -111,12 +120,18 @@ function AppRoutes() {
               videoHistory={videoHistory}
               setVideoHistory={setVideoHistory}
               videosLoading={videosLoading}
+              refreshVideos={fetchUserVideos}
             />
           }
         />
         <Route
           path="/upload"
-          element={<UploadPage setVideoHistory={setVideoHistory} />}
+          element={
+            <UploadPage
+              setVideoHistory={setVideoHistory}
+              refreshVideos={fetchUserVideos}
+            />
+          }
         />
         <Route
           path="/library"
@@ -125,16 +140,29 @@ function AppRoutes() {
               videoHistory={videoHistory}
               setVideoHistory={setVideoHistory}
               videosLoading={videosLoading}
+              refreshVideos={fetchUserVideos}
             />
           }
         />
         <Route
           path="/study"
-          element={<StudySpace videoHistory={videoHistory} setVideoHistory={setVideoHistory} />}
+          element={
+            <StudySpace
+              videoHistory={videoHistory}
+              setVideoHistory={setVideoHistory}
+              refreshVideos={fetchUserVideos}
+            />
+          }
         />
         <Route
           path="/study/:videoId"
-          element={<StudySpace videoHistory={videoHistory} setVideoHistory={setVideoHistory} />}
+          element={
+            <StudySpace
+              videoHistory={videoHistory}
+              setVideoHistory={setVideoHistory}
+              refreshVideos={fetchUserVideos}
+            />
+          }
         />
         <Route
           path="/highlights"

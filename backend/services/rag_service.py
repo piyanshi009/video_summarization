@@ -10,6 +10,7 @@ import numpy as np
 from dotenv import load_dotenv
 
 from .rag_chunker import chunk_transcript
+from .firestore_store import load_cached_json_artifact
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 OUTPUT_DIR = PROJECT_ROOT / "outputs"
@@ -136,6 +137,7 @@ def index_video_transcript(
     video_id: str,
     force: bool = False,
     transcript_segments: Optional[List[Dict[str, Any]]] = None,
+    user_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Divides the video's transcript into semantic chunks, generates embeddings,
@@ -147,14 +149,18 @@ def index_video_transcript(
         if existing and existing.get("chunks"):
             return existing
 
-    # Load transcript segments if not provided
+    # Load transcript segments if not provided (disk cache or Firestore fallback)
     if not transcript_segments:
-        transcript_file = OUTPUT_DIR / f"{video_id}_transcript.json"
-        if not transcript_file.exists():
+        t_data = load_cached_json_artifact(
+            OUTPUT_DIR,
+            f"{video_id}_transcript.json",
+            user_id,
+            video_id,
+            "transcript",
+        )
+        if not t_data:
             raise FileNotFoundError(f"Transcript not found for video: {video_id}")
-        with open(transcript_file, "r", encoding="utf-8") as f:
-            t_data = json.load(f)
-            transcript_segments = t_data.get("segments", [])
+        transcript_segments = t_data.get("segments", [])
 
     if not transcript_segments:
         raise ValueError(f"No transcript segments available for video: {video_id}")
@@ -212,6 +218,7 @@ def retrieve_relevant_chunks(
     query: str,
     top_k: int = 4,
     min_score: float = 0.15,
+    user_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
     Embeds the user query and retrieves the top-k most relevant chunks
@@ -225,7 +232,7 @@ def retrieve_relevant_chunks(
     if not index_data or not index_data.get("chunks"):
         # Attempt lazy indexing
         try:
-            index_data = index_video_transcript(video_id)
+            index_data = index_video_transcript(video_id, user_id=user_id)
         except Exception as e:
             print(f"Lazy RAG indexing failed for {video_id}: {e}")
             return []
@@ -256,7 +263,7 @@ def retrieve_relevant_chunks(
     first_emb = next((c.get("embedding") for c in chunks if c.get("embedding")), None)
     if first_emb and len(query_vec) != len(first_emb):
         try:
-            index_data = index_video_transcript(video_id, force=True)
+            index_data = index_video_transcript(video_id, force=True, user_id=user_id)
             chunks = index_data.get("chunks", [])
             provider = LocalSemanticEmbeddingProvider()
             query_vec = provider.embed_query(clean_query)

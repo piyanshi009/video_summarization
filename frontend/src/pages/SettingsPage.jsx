@@ -13,8 +13,10 @@ import {
   RefreshCw
 } from 'lucide-react';
 import { API_BASE, authFetch } from '../utils/api';
+import { useAuth } from '../context/AuthContext';
 
-const SettingsPage = ({ videoHistory = [], setVideoHistory }) => {
+const SettingsPage = ({ videoHistory = [] }) => {
+  const { user } = useAuth();
   const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'dark');
   const [apiStatus, setApiStatus] = useState('checking');
   const [savedFeedback, setSavedFeedback] = useState(false);
@@ -54,13 +56,15 @@ const SettingsPage = ({ videoHistory = [], setVideoHistory }) => {
   const clearAllData = () => {
     if (
       window.confirm(
-        'Warning: This will clear your saved video history and all generated study notes/flashcards/quizzes from browser storage. Are you sure?'
+        'Clear temporary browser cache? Your videos and study materials stored in Cloud Firestore will not be deleted.'
       )
     ) {
       localStorage.removeItem('videoHistory');
       localStorage.removeItem('studyData');
-      if (setVideoHistory) setVideoHistory([]);
-      alert('Local storage data has been cleared.');
+      if (user?.uid) {
+        localStorage.removeItem(`studyData_${user.uid}`);
+      }
+      alert('Local browser cache has been cleared.');
     }
   };
 
@@ -345,10 +349,10 @@ const SettingsPage = ({ videoHistory = [], setVideoHistory }) => {
           >
             <div>
               <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--color-text-primary)' }}>
-                Cached Video Entries: {videoHistory.length}
+                Synced Cloud Videos: {videoHistory.length}
               </div>
               <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)' }}>
-                Stored locally in browser localStorage under key `videoHistory` and `studyData`.
+                Video metadata and study materials are stored in Cloud Firestore. Only UI preferences use localStorage.
               </div>
             </div>
 

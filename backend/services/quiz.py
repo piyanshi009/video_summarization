@@ -3,8 +3,14 @@ import uuid
 import random
 import re
 from pathlib import Path
+from typing import Optional
 from fastapi import HTTPException
 from .summerizer import generate_content
+from .firestore_store import (
+    load_cached_json_artifact,
+    save_cached_json_artifact,
+    mark_study_task_completed,
+)
 
 # Project directories (same as in main.py)
 PROJECT_DIR = Path(__file__).resolve().parents[2]
@@ -36,26 +42,21 @@ def _clean_text(text: str) -> str:
     cleaned = re.sub(r"^\*\*(.*)\*\*$", r"\1", cleaned)
     return cleaned.strip("*_~`# \t\r\n")
 
-def _load_quiz(video_id: str) -> dict | None:
-    quiz_path = OUTPUT_DIR / f"{video_id}_quiz.json"
-    if quiz_path.exists():
-        with quiz_path.open(encoding="utf-8") as f:
-            return json.load(f)
-    return None
+def _load_quiz(video_id: str, user_id: Optional[str] = None) -> dict | None:
+    return load_cached_json_artifact(OUTPUT_DIR, f"{video_id}_quiz.json", user_id, video_id, "quiz")
 
-def _save_quiz(video_id: str, questions: list) -> dict:
-    quiz_path = OUTPUT_DIR / f"{video_id}_quiz.json"
+def _save_quiz(video_id: str, questions: list, user_id: Optional[str] = None) -> dict:
     data = {"video_id": video_id, "questions": questions}
-    with quiz_path.open("w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+    save_cached_json_artifact(OUTPUT_DIR, f"{video_id}_quiz.json", user_id, video_id, "quiz", data)
+    if user_id:
+        mark_study_task_completed(user_id, video_id, "quiz")
     return data
 
-def _load_transcript(video_id: str) -> dict:
-    transcript_path = OUTPUT_DIR / f"{video_id}_transcript.json"
-    if not transcript_path.exists():
+def _load_transcript(video_id: str, user_id: Optional[str] = None) -> dict:
+    data = load_cached_json_artifact(OUTPUT_DIR, f"{video_id}_transcript.json", user_id, video_id, "transcript")
+    if not data:
         raise HTTPException(status_code=404, detail="Transcript not found for video_id")
-    with transcript_path.open(encoding="utf-8") as f:
-        return json.load(f)
+    return data
 
 def _format_transcript_text(segments: list) -> str:
     """Create a single string from transcript segments for the AI prompt."""
@@ -155,18 +156,18 @@ def _validate_and_normalize_questions(raw_questions: list) -> list:
 
     return normalized
 
-def generate_quiz(video_id: str, force: bool = False, transcript_text: str = None) -> dict:
+def generate_quiz(video_id: str, force: bool = False, transcript_text: str = None, user_id: Optional[str] = None) -> dict:
     """Generate an MCQ quiz for the given video.
     If a quiz already exists and force is False, the cached version is returned.
     """
     if not force:
-        existing = _load_quiz(video_id)
+        existing = _load_quiz(video_id, user_id=user_id)
         if existing:
             return existing
 
     # Determine transcript text
     if not transcript_text or not transcript_text.strip():
-        transcript = _load_transcript(video_id)
+        transcript = _load_transcript(video_id, user_id=user_id)
         segments = transcript.get("segments", [])
         if segments:
             transcript_text = _format_transcript_text(segments)
@@ -212,4 +213,4 @@ def generate_quiz(video_id: str, force: bool = False, transcript_text: str = Non
     if not questions:
         raise HTTPException(status_code=500, detail="No valid quiz questions could be parsed")
 
-    return _save_quiz(video_id, questions)
+    return _save_quiz(video_id, questions, user_id=user_id)

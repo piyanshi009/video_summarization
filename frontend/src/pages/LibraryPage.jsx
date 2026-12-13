@@ -16,7 +16,7 @@ import {
   MessageSquareText
 } from 'lucide-react';
 
-const LibraryPage = ({ videoHistory = [], setVideoHistory, videosLoading = false }) => {
+const LibraryPage = ({ videoHistory = [], setVideoHistory, videosLoading = false, refreshVideos }) => {
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -75,6 +75,9 @@ const LibraryPage = ({ videoHistory = [], setVideoHistory, videosLoading = false
         const updated = videoHistory.filter((v) => v.video_id !== id);
         if (setVideoHistory) {
           setVideoHistory(updated);
+        }
+        if (refreshVideos) {
+          await refreshVideos();
         }
       } catch (err) {
         alert(err.message || 'Could not delete video.');
@@ -285,7 +288,17 @@ const LibraryPage = ({ videoHistory = [], setVideoHistory, videosLoading = false
                         video.summary_generated ? 'lumio-badge-success' : 'lumio-badge-primary'
                       }`}
                     >
-                      {video.summary_generated ? (
+                      {video.status === 'failed' ? (
+                        <>
+                          <Clock size={13} />
+                          <span>Failed</span>
+                        </>
+                      ) : video.status && video.status !== 'completed' ? (
+                        <>
+                          <Clock size={13} />
+                          <span>Processing ({video.progress ?? 0}%)</span>
+                        </>
+                      ) : video.summary_generated ? (
                         <>
                           <CheckCircle2 size={13} />
                           <span>Summarized</span>

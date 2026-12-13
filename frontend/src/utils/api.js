@@ -40,3 +40,52 @@ export async function authFetch(pathOrUrl, options = {}) {
     headers,
   });
 }
+
+/**
+ * Upload FormData using XMLHttpRequest so callers receive real upload progress (0-100%).
+ */
+export async function uploadWithProgress(pathOrUrl, formData, onProgress) {
+  const url = pathOrUrl.startsWith('http')
+    ? pathOrUrl
+    : `${API_BASE}${pathOrUrl.startsWith('/') ? '' : '/'}${pathOrUrl}`;
+
+  const token = await getAuthToken();
+
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url, true);
+
+    if (token) {
+      xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    }
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && typeof onProgress === 'function') {
+        const pct = Math.round((event.loaded / event.total) * 100);
+        onProgress(pct);
+      }
+    };
+
+    xhr.onload = () => {
+      let data = null;
+      try {
+        data = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+      } catch {
+        reject(new Error('Invalid server response. Please make sure FastAPI backend is running.'));
+        return;
+      }
+
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(data);
+      } else {
+        reject(new Error(data?.detail || `Upload failed (${xhr.status}).`));
+      }
+    };
+
+    xhr.onerror = () => {
+      reject(new Error('Network error while uploading video. Please check your connection.'));
+    };
+
+    xhr.send(formData);
+  });
+}

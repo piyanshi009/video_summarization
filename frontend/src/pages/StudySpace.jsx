@@ -23,32 +23,10 @@ import {
 } from "lucide-react";
 
 // =========================================================
-// READ SAVED STUDY DATA
-// =========================================================
-
-function readStudyData(uid) {
-  try {
-    const key = uid ? `studyData_${uid}` : "studyData";
-    const stored = localStorage.getItem(key);
-
-    if (!stored) return {};
-
-    const parsed = JSON.parse(stored);
-
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? parsed
-      : {};
-  } catch (error) {
-    console.error("Failed to read study data:", error);
-    return {};
-  }
-}
-
-// =========================================================
 // AI STUDY SPACE
 // =========================================================
 
-function StudySpace({ videoHistory = [] }) {
+function StudySpace({ videoHistory = [], refreshVideos }) {
   const { videoId: routeVideoId } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -95,7 +73,7 @@ function StudySpace({ videoHistory = [] }) {
   );
 
   // =======================================================
-  // LOAD SAVED STUDY MATERIAL WHEN VIDEO CHANGES
+  // LOAD SAVED STUDY MATERIAL FROM FIRESTORE WHEN VIDEO CHANGES
   // =======================================================
 
   useEffect(() => {
@@ -106,18 +84,40 @@ function StudySpace({ videoHistory = [] }) {
       return;
     }
 
-    const studyData = readStudyData(user?.uid);
-    const savedContent = studyData[selectedId];
-
-    setContent(
-      savedContent &&
-        typeof savedContent === "object" &&
-        !Array.isArray(savedContent)
-        ? savedContent
-        : {}
-    );
-
+    let cancelled = false;
     setError("");
+
+    const loadSavedStudy = async () => {
+      try {
+        const res = await authFetch(`/study/${encodeURIComponent(selectedId)}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) {
+          if (!cancelled) setContent({});
+          return;
+        }
+        const data = await res.json();
+        const saved = data?.study;
+        if (!cancelled && selectedIdRef.current === selectedId) {
+          setContent(
+            saved && typeof saved === "object" && !Array.isArray(saved)
+              ? saved
+              : {}
+          );
+        }
+      } catch (err) {
+        console.error("Failed to load study material from backend:", err);
+        if (!cancelled && selectedIdRef.current === selectedId) {
+          setContent({});
+        }
+      }
+    };
+
+    loadSavedStudy();
+
+    return () => {
+      cancelled = true;
+    };
   }, [selectedId]);
 
   // =======================================================
@@ -208,28 +208,10 @@ function StudySpace({ videoHistory = [] }) {
         );
       }
 
-      // 4. Save generated content for this video (user-scoped)
-      const studyData = readStudyData(user?.uid);
-
-      studyData[videoId] = {
-        ...(studyData[videoId] || {}),
-        [task]: data.content,
-      };
-
-      try {
-        const storageKey = user?.uid
-          ? `studyData_${user.uid}`
-          : "studyData";
-
-        localStorage.setItem(
-          storageKey,
-          JSON.stringify(studyData)
-        );
-      } catch (storageError) {
-        console.error(
-          "Failed to save study data:",
-          storageError
-        );
+      // 4. Backend already persisted the generated content to Firestore.
+      // Refresh video metadata so Dashboard study counts stay in sync.
+      if (refreshVideos) {
+        refreshVideos();
       }
 
       // 5. Update UI only if the same video is still selected

@@ -10,6 +10,7 @@ from typing import List, Dict, Any, Optional
 
 from dotenv import load_dotenv
 from openai import OpenAI
+from .firestore_store import load_cached_json_artifact, save_cached_json_artifact
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 OUTPUT_DIR = PROJECT_ROOT / "outputs"
@@ -255,18 +256,16 @@ def _fallback_visual_detection(image_path: Path, timestamp: float) -> Dict[str, 
     }
 
 
-def analyze_video_visuals(video_id: str, force: bool = False) -> Dict[str, Any]:
+def analyze_video_visuals(video_id: str, force: bool = False, user_id: Optional[str] = None) -> Dict[str, Any]:
     """
     Main entry point: Extracts frames and analyzes presentation slides,
-    diagrams, and charts across the video. Stores results in outputs/{video_id}_visual.json.
+    diagrams, and charts across the video. Stores results in outputs/{video_id}_visual.json
+    and Firestore artifacts/visual.
     """
-    visual_json_path = OUTPUT_DIR / f"{video_id}_visual.json"
-    if not force and visual_json_path.exists():
-        try:
-            with open(visual_json_path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
+    if not force:
+        cached = load_cached_json_artifact(OUTPUT_DIR, f"{video_id}_visual.json", user_id, video_id, "visual")
+        if cached:
+            return cached
 
     # Extract key frames
     frames = extract_video_frames(video_id=video_id)
@@ -313,28 +312,21 @@ def analyze_video_visuals(video_id: str, force: bool = False) -> Dict[str, Any]:
         "analyzed_at": time.time(),
     }
 
-    with open(visual_json_path, "w", encoding="utf-8") as f:
-        json.dump(result, f, ensure_ascii=False, indent=2)
+    save_cached_json_artifact(OUTPUT_DIR, f"{video_id}_visual.json", user_id, video_id, "visual", result)
 
     return result
 
 
-def get_relevant_visual_context(video_id: str, query: str) -> List[Dict[str, Any]]:
+def get_relevant_visual_context(video_id: str, query: str, user_id: Optional[str] = None) -> List[Dict[str, Any]]:
     """
     Retrieves visual frames (slides, diagrams, charts) relevant to the query.
     Used by Ask the Video to augment transcript RAG with visual understanding.
     """
-    visual_json_path = OUTPUT_DIR / f"{video_id}_visual.json"
-    if not visual_json_path.exists():
+    data = load_cached_json_artifact(OUTPUT_DIR, f"{video_id}_visual.json", user_id, video_id, "visual")
+    if not data:
         # Attempt visual analysis
         try:
-            data = analyze_video_visuals(video_id)
-        except Exception:
-            return []
-    else:
-        try:
-            with open(visual_json_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
+            data = analyze_video_visuals(video_id, user_id=user_id)
         except Exception:
             return []
 

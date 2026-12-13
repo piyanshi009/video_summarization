@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
+import { authFetch } from '../utils/api';
 import { 
   Film, 
   Sparkles, 
@@ -16,8 +17,27 @@ const ResultsPage = ({ videoHistory = [] }) => {
   const { videoId } = useParams();
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('summary');
+  const [fetchedSegments, setFetchedSegments] = useState(null);
 
   const video = videoHistory.find((v) => v.video_id === videoId);
+
+  useEffect(() => {
+    if (!videoId || video?.transcript?.segments) return;
+    let cancelled = false;
+    authFetch(`/transcript/${encodeURIComponent(videoId)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && Array.isArray(data?.segments)) {
+          setFetchedSegments(data.segments);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [videoId, video]);
+
+  const transcriptSegments = video?.transcript?.segments || fetchedSegments;
 
   const copyToClipboard = async (text) => {
     if (!text) return;
@@ -200,9 +220,9 @@ const ResultsPage = ({ videoHistory = [] }) => {
         ) : (
           <div>
             <h3 style={{ fontSize: '1.2rem', fontWeight: 700, marginBottom: '1.25rem' }}>Transcript</h3>
-            {video.transcript?.segments ? (
+            {transcriptSegments && transcriptSegments.length > 0 ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', maxHeight: '500px', overflowY: 'auto' }}>
-                {video.transcript.segments.map((seg, i) => (
+                {transcriptSegments.map((seg, i) => (
                   <div
                     key={i}
                     style={{

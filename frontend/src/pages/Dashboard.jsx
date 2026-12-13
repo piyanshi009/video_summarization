@@ -133,24 +133,13 @@ const Dashboard = ({ videoHistory = [], videosLoading = false }) => {
       (v) => v.summary && v.summary.trim().length > 0
     ).length;
 
-    // Read real study data from user-scoped localStorage
+    // Compute study materials count from Firestore-backed video metadata
     let totalStudyNotes = 0;
-    try {
-      const storageKey = user?.uid ? `studyData_${user.uid}` : 'studyData';
-      const storedStudy = localStorage.getItem(storageKey);
-      if (storedStudy) {
-        const parsed = JSON.parse(storedStudy);
-        if (parsed && typeof parsed === 'object') {
-          Object.values(parsed).forEach((tasks) => {
-            if (tasks && typeof tasks === 'object') {
-              totalStudyNotes += Object.values(tasks).filter(Boolean).length;
-            }
-          });
-        }
+    videoHistory.forEach((v) => {
+      if (v.study_tasks_completed && typeof v.study_tasks_completed === 'object') {
+        totalStudyNotes += Object.values(v.study_tasks_completed).filter(Boolean).length;
       }
-    } catch {
-      totalStudyNotes = 0;
-    }
+    });
 
     return {
       videosProcessed: totalVideos,
@@ -158,7 +147,7 @@ const Dashboard = ({ videoHistory = [], videosLoading = false }) => {
       highlightsCreated,
       studyNotes: totalStudyNotes,
     };
-  }, [videoHistory, highlightsCreated, user?.uid]);
+  }, [videoHistory, highlightsCreated]);
 
   const recentVideos = useMemo(() => {
     return [...videoHistory].reverse().slice(0, 4);
@@ -287,7 +276,7 @@ const Dashboard = ({ videoHistory = [], videosLoading = false }) => {
               <AnimatedNumber value={metrics.videosProcessed} />
             </div>
             <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)', marginTop: '0.35rem' }}>
-              {metrics.videosProcessed > 0 ? 'Ready in local library' : 'No uploads yet'}
+              {metrics.videosProcessed > 0 ? 'Synced in cloud library' : 'No uploads yet'}
             </div>
           </div>
 
@@ -574,7 +563,17 @@ const Dashboard = ({ videoHistory = [], videosLoading = false }) => {
                       className={`lumio-badge ${video.summary_generated ? 'lumio-badge-success' : 'lumio-badge-primary'}`}
                       style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
                     >
-                      {video.summary_generated ? (
+                      {video.status === 'failed' ? (
+                        <>
+                          <Clock size={12} />
+                          <span>Failed</span>
+                        </>
+                      ) : video.status && video.status !== 'completed' ? (
+                        <>
+                          <Clock size={12} />
+                          <span>Processing ({video.progress ?? 0}%)</span>
+                        </>
+                      ) : video.summary_generated ? (
                         <>
                           <CheckCircle2 size={12} />
                           <span>Summarized</span>

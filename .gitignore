@@ -13,3 +13,5 @@ dist/
 
 uploads/
 outputs/
+data/backups/
+data/videos_metadata.json

@@ -1,39 +1,28 @@
 import json
 import shutil
-import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException, status
 
+from .firestore_store import (
+    delete_video_record,
+    get_video_record,
+    list_videos_for_user,
+    load_artifact,
+    save_video_record,
+    update_video_record,
+)
+
 PROJECT_DIR = Path(__file__).resolve().parents[2]
 DATA_DIR = PROJECT_DIR / "data"
 UPLOAD_DIR = DATA_DIR / "uploads"
 OUTPUT_DIR = PROJECT_DIR / "outputs"
 FRAMES_DIR = OUTPUT_DIR / "frames"
-METADATA_FILE = DATA_DIR / "videos_metadata.json"
+LEGACY_METADATA_FILE = DATA_DIR / "videos_metadata.json"
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
-_store_lock = threading.Lock()
-
-
-def _read_store() -> Dict[str, Dict[str, Any]]:
-    if not METADATA_FILE.exists():
-        return {}
-    try:
-        with open(METADATA_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
-
-
-def _write_store(data: Dict[str, Dict[str, Any]]) -> None:
-    tmp_path = METADATA_FILE.with_suffix(".tmp")
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-    tmp_path.replace(METADATA_FILE)
 
 
 def register_video(
@@ -45,8 +34,16 @@ def register_video(
     summary_error: Optional[str] = None,
     status_value: str = "completed",
     duration: float = 0.0,
+    transcript_status: str = "completed",
+    study_tasks_completed: Optional[Dict[str, bool]] = None,
+    highlights_count: int = 0,
+    processing_stage: Optional[str] = None,
+    progress: Optional[int] = None,
+    error_message: Optional[str] = None,
+    processing_duration: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Create or update an ownership-bound video metadata record."""
+    """Create or update an ownership-bound video metadata record in Firestore."""
+    now_iso = datetime.now(timezone.utc).isoformat()
     record = {
         "video_id": video_id,
         "user_id": user_id,
@@ -55,20 +52,25 @@ def register_video(
         "name": filename,
         "language": language,
         "duration": round(float(duration or 0.0), 2),
-        "upload_date": datetime.now(timezone.utc).isoformat(),
+        "upload_date": now_iso,
+        "created_at": now_iso,
+        "updated_at": now_iso,
         "status": status_value,
+        "processing_stage": processing_stage or ("Completed" if status_value == "completed" else status_value),
+        "progress": progress if progress is not None else (100 if status_value == "completed" else 0),
+        "error_message": error_message,
+        "processing_duration": processing_duration,
+        "transcript_status": transcript_status,
         "summary": summary,
         "summary_generated": bool(summary and summary.strip()),
         "summary_error": summary_error,
+        "study_tasks_completed": study_tasks_completed or {},
+        "highlights_count": highlights_count,
     }
-    with _store_lock:
-        store = _read_store()
-        store[video_id] = record
-        _write_store(store)
-    return record
+    return save_video_record(user_id=user_id, video_id=video_id, record=record)
 
 
-def _infer_duration_from_transcript(video_id: str) -> float:
+def _infer_duration_from_transcript(video_id: str, user_id: Optional[str] = None) -> float:
     transcript_file = OUTPUT_DIR / f"{video_id}_transcript.json"
     if transcript_file.exists():
         try:
@@ -79,35 +81,35 @@ def _infer_duration_from_transcript(video_id: str) -> float:
                     return round(float(segs[-1].get("end", 0.0)), 2)
         except Exception:
             pass
+
+    if user_id:
+        t_data = load_artifact(user_id, video_id, "transcript")
+        if isinstance(t_data, dict):
+            segs = t_data.get("segments", [])
+            if segs:
+                return round(float(segs[-1].get("end", 0.0)), 2)
     return 0.0
 
 
 def list_user_videos(user_id: str) -> List[Dict[str, Any]]:
-    """Return all video records owned by the authenticated user."""
-    with _store_lock:
-        store = _read_store()
-
-    videos = []
-    for record in store.values():
-        if record.get("user_id") == user_id:
-            item = dict(record)
-            if "duration" not in item or item["duration"] is None:
-                item["duration"] = _infer_duration_from_transcript(item["video_id"])
-            videos.append(item)
-
-    videos.sort(key=lambda v: v.get("upload_date", ""))
+    """Return all video records owned by the authenticated user from Firestore."""
+    videos = list_videos_for_user(user_id)
+    for item in videos:
+        item.setdefault("title", item.get("filename", ""))
+        item.setdefault("name", item.get("filename", ""))
+        item.setdefault("transcript_status", "completed")
+        item.setdefault("study_tasks_completed", {})
+        if "duration" not in item or item["duration"] is None:
+            item["duration"] = _infer_duration_from_transcript(item["video_id"], user_id=user_id)
     return videos
 
 
 def verify_video_ownership(video_id: str, user_id: str) -> Dict[str, Any]:
     """
-    Verify that video_id exists and belongs to user_id.
-    Raises 404 if the video does not exist, or 403 if owned by another user.
+    Verify that video_id exists under users/{user_id}/videos/{video_id} in Firestore.
+    Raises 404 if not found under the authenticated user's collection, or 403 on mismatch.
     """
-    with _store_lock:
-        store = _read_store()
-
-    record = store.get(video_id)
+    record = get_video_record(user_id=user_id, video_id=video_id)
     if not record:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -123,26 +125,46 @@ def verify_video_ownership(video_id: str, user_id: str) -> Dict[str, Any]:
     return record
 
 
+def update_video_metadata(user_id: str, video_id: str, updates: Dict[str, Any]) -> None:
+    """Update metadata fields on a user's Firestore video document."""
+    update_video_record(user_id=user_id, video_id=video_id, updates=updates)
+
+
+def _remove_from_legacy_json(video_id: str) -> None:
+    """Best-effort cleanup of legacy local JSON file if present on disk."""
+    if not LEGACY_METADATA_FILE.exists():
+        return
+    try:
+        with open(LEGACY_METADATA_FILE, "r", encoding="utf-8") as f:
+            store = json.load(f)
+        if isinstance(store, dict) and video_id in store:
+            store.pop(video_id, None)
+            tmp_path = LEGACY_METADATA_FILE.with_suffix(".tmp")
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(store, f, indent=2, ensure_ascii=False)
+            tmp_path.replace(LEGACY_METADATA_FILE)
+    except Exception:
+        pass
+
+
 def delete_user_video(video_id: str, user_id: str) -> Dict[str, str]:
     """
-    Verify ownership and delete the video, its metadata, and all associated
-    generated artifacts (transcript, quiz, highlights, RAG index, visual frames).
+    Verify ownership in Firestore and delete the video, its Firestore metadata & artifacts,
+    and all associated local media/output files.
     """
     verify_video_ownership(video_id, user_id)
 
-    with _store_lock:
-        store = _read_store()
-        store.pop(video_id, None)
-        _write_store(store)
+    # 1. Remove Firestore subcollection artifacts and video metadata document
+    delete_video_record(user_id=user_id, video_id=video_id)
 
-    # Remove uploaded media files
+    # 2. Remove local uploaded media files (if present on this host)
     for media_file in UPLOAD_DIR.glob(f"{video_id}.*"):
         try:
             media_file.unlink()
         except Exception:
             pass
 
-    # Remove generated output JSON files
+    # 3. Remove local generated output JSON files
     for suffix in ("_transcript.json", "_quiz.json", "_highlights.json", "_rag.json", "_visual.json"):
         out_file = OUTPUT_DIR / f"{video_id}{suffix}"
         if out_file.exists():
@@ -151,12 +173,15 @@ def delete_user_video(video_id: str, user_id: str) -> Dict[str, str]:
             except Exception:
                 pass
 
-    # Remove extracted frames directory
+    # 4. Remove extracted frames directory
     frames_dir = FRAMES_DIR / video_id
     if frames_dir.exists() and frames_dir.is_dir():
         try:
             shutil.rmtree(frames_dir)
         except Exception:
             pass
+
+    # 5. Clean legacy JSON cache if present
+    _remove_from_legacy_json(video_id)
 
     return {"status": "deleted", "video_id": video_id}

@@ -2,8 +2,14 @@ import json
 import uuid
 import re
 from pathlib import Path
+from typing import Optional
 from fastapi import HTTPException
 from .summerizer import generate_content
+from .firestore_store import (
+    load_cached_json_artifact,
+    save_cached_json_artifact,
+    update_video_record,
+)
 
 # Project directories (same as main.py)
 PROJECT_DIR = Path(__file__).resolve().parents[2]
@@ -22,26 +28,24 @@ def _extract_json(raw: str) -> str:
     # Otherwise assume raw is JSON
     return raw
 
-def _load_transcript(video_id: str) -> dict:
-    transcript_path = OUTPUT_DIR / f"{video_id}_transcript.json"
-    if not transcript_path.exists():
+def _load_transcript(video_id: str, user_id: Optional[str] = None) -> dict:
+    data = load_cached_json_artifact(OUTPUT_DIR, f"{video_id}_transcript.json", user_id, video_id, "transcript")
+    if not data:
         raise HTTPException(status_code=404, detail="Transcript not found for video_id")
-    with transcript_path.open() as f:
-        return json.load(f)
-
-def _save_highlights(video_id: str, highlights: list, version: str = "v2") -> dict:
-    highlights_path = OUTPUT_DIR / f"{video_id}_highlights.json"
-    data = {"video_id": video_id, "highlights": highlights, "algorithm_version": version}
-    with highlights_path.open("w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
     return data
 
-def _load_highlights(video_id: str) -> dict | None:
-    highlights_path = OUTPUT_DIR / f"{video_id}_highlights.json"
-    if highlights_path.exists():
-        with highlights_path.open() as f:
-            return json.load(f)
-    return None
+def _save_highlights(video_id: str, highlights: list, version: str = "v2", user_id: Optional[str] = None) -> dict:
+    data = {"video_id": video_id, "highlights": highlights, "algorithm_version": version}
+    save_cached_json_artifact(OUTPUT_DIR, f"{video_id}_highlights.json", user_id, video_id, "highlights", data)
+    if user_id:
+        try:
+            update_video_record(user_id, video_id, {"highlights_count": len(highlights)})
+        except Exception:
+            pass
+    return data
+
+def _load_highlights(video_id: str, user_id: Optional[str] = None) -> dict | None:
+    return load_cached_json_artifact(OUTPUT_DIR, f"{video_id}_highlights.json", user_id, video_id, "highlights")
 
 def _format_transcript_text(segments: list) -> str:
     """Create a single string from transcript segments for the AI prompt."""
@@ -145,15 +149,15 @@ def _select_adaptive(highlights: list, video_duration: float) -> list:
     selected.sort(key=lambda h: h["start_time"])
     return selected
 
-def generate_highlights(video_id: str, force: bool = False) -> dict:
+def generate_highlights(video_id: str, force: bool = False, user_id: Optional[str] = None) -> dict:
     """Generate intelligent highlights.
     If highlights already exist and force=False, return cached data.
     """
     if not force:
-        existing = _load_highlights(video_id)
+        existing = _load_highlights(video_id, user_id=user_id)
         if existing:
             return existing
-    transcript = _load_transcript(video_id)
+    transcript = _load_transcript(video_id, user_id=user_id)
     segments = transcript.get("segments", [])
     if not segments:
         raise HTTPException(status_code=400, detail="Transcript is empty")
@@ -225,4 +229,4 @@ def generate_highlights(video_id: str, force: bool = False) -> dict:
     video_duration = max(float(seg.get("end", 0)) for seg in segments)
     # Adaptive selection
     final_highlights = _select_adaptive(non_redundant, video_duration)
-    return _save_highlights(video_id, final_highlights)
+    return _save_highlights(video_id, final_highlights, user_id=user_id)

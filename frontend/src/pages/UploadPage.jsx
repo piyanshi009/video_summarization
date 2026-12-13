@@ -1,7 +1,7 @@
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { authFetch } from '../utils/api';
+import { authFetch, uploadWithProgress } from '../utils/api';
 import {
   UploadCloud,
   FileVideo,
@@ -15,13 +15,26 @@ import {
   RefreshCw,
 } from 'lucide-react';
 
-const UploadPage = ({ setVideoHistory }) => {
+const UploadPage = ({ setVideoHistory, refreshVideos }) => {
   const [file, setFile] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [loadingStage, setLoadingStage] = useState('');
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [processingProgress, setProcessingProgress] = useState(0);
+  const [activeVideoId, setActiveVideoId] = useState(null);
   const [result, setResult] = useState(null);
   const [dragOver, setDragOver] = useState(false);
+
+  const pollTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (pollTimerRef.current) {
+        clearInterval(pollTimerRef.current);
+      }
+    };
+  }, []);
 
   const supportedTypes = [
     'video/mp4',
@@ -83,9 +96,83 @@ const UploadPage = ({ setVideoHistory }) => {
 
   // Remove selected video
   const removeFile = () => {
+    if (pollTimerRef.current) {
+      clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
     setFile(null);
     setResult(null);
     setError('');
+    setActiveVideoId(null);
+    setUploadProgress(0);
+    setProcessingProgress(0);
+  };
+
+  const stopPolling = () => {
+    if (pollTimerRef.current) {
+      clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  };
+
+  const finalizeCompletedVideo = (data) => {
+    const originalFilename = data.filename || file?.name || 'video.mp4';
+    const normalizedVideo = {
+      ...data,
+      filename: originalFilename,
+      name: originalFilename,
+      title: originalFilename,
+      summary_generated: Boolean(data.summary && data.summary.trim()),
+    };
+
+    setResult(normalizedVideo);
+    if (setVideoHistory) {
+      setVideoHistory((prev) => {
+        const filtered = prev.filter((v) => v.video_id !== normalizedVideo.video_id);
+        return [...filtered, normalizedVideo];
+      });
+    }
+    if (refreshVideos) {
+      refreshVideos();
+    }
+  };
+
+  const startPollingStatus = (videoId) => {
+    stopPolling();
+
+    const pollOnce = async () => {
+      try {
+        const res = await authFetch(`/videos/${encodeURIComponent(videoId)}/status`, {
+          cache: 'no-store',
+        });
+        if (!res.ok) return;
+
+        const data = await res.json();
+        setLoadingStage(data.processing_stage || `Status: ${data.status}`);
+        if (typeof data.progress === 'number') {
+          setProcessingProgress(data.progress);
+        }
+
+        if (data.status === 'completed') {
+          stopPolling();
+          setLoading(false);
+          setLoadingStage('');
+          setActiveVideoId(null);
+          finalizeCompletedVideo(data);
+        } else if (data.status === 'failed') {
+          stopPolling();
+          setLoading(false);
+          setLoadingStage('');
+          setError(data.error_message || 'Video processing failed. You can retry below.');
+          if (refreshVideos) refreshVideos();
+        }
+      } catch (err) {
+        console.error('Status polling error:', err);
+      }
+    };
+
+    pollOnce();
+    pollTimerRef.current = setInterval(pollOnce, 2000);
   };
 
   // Upload and process video
@@ -94,79 +181,74 @@ const UploadPage = ({ setVideoHistory }) => {
 
     setLoading(true);
     setError('');
-    setLoadingStage('Uploading video and extracting audio stream…');
-
-    let stageTimer1;
-    let stageTimer2;
+    setUploadProgress(0);
+    setProcessingProgress(5);
+    setActiveVideoId(null);
+    setLoadingStage('Uploading video to server… 0%');
 
     try {
       const form = new FormData();
       form.append('file', file);
 
-      stageTimer1 = setTimeout(() => {
-        setLoadingStage('Transcribing speech with local Whisper model…');
-      }, 3500);
-
-      stageTimer2 = setTimeout(() => {
-        setLoadingStage('Generating structured AI summary…');
-      }, 9000);
-
-      const response = await authFetch('/upload', {
-        method: 'POST',
-        body: form,
+      const data = await uploadWithProgress('/upload', form, (pct) => {
+        setUploadProgress(pct);
+        setLoadingStage(
+          pct < 100
+            ? `Uploading video to server… ${pct}%`
+            : 'Saving video & queuing background worker…'
+        );
       });
 
-      clearTimeout(stageTimer1);
-      clearTimeout(stageTimer2);
+      setActiveVideoId(data.video_id);
+      setProcessingProgress(data.progress ?? 10);
+      setLoadingStage(data.processing_stage || 'Queued for background processing…');
 
-      let data;
-
-      try {
-        data = await response.json();
-      } catch {
-        throw new Error(
-          'Invalid server response. Please make sure FastAPI backend is running.'
-        );
-      }
-
-      if (!response.ok) {
-        throw new Error(data.detail || 'Upload processing failed.');
-      }
-
-      // Normalize video metadata
-      const originalFilename = data.filename || file.name;
-
-      const normalizedVideo = {
-        ...data,
-        filename: originalFilename,
-        name: originalFilename,
-        title: originalFilename,
-        summary_generated: Boolean(
-          data.summary && data.summary.trim()
-        ),
-      };
-
-      setResult(normalizedVideo);
-
-      // Update video history without duplicates
       if (setVideoHistory) {
         setVideoHistory((prev) => {
-          const filtered = prev.filter(
-            (v) => v.video_id !== normalizedVideo.video_id
-          );
-
-          return [...filtered, normalizedVideo];
+          const filtered = prev.filter((v) => v.video_id !== data.video_id);
+          return [...filtered, data];
         });
       }
+      if (refreshVideos) {
+        refreshVideos();
+      }
+
+      if (data.status === 'completed') {
+        setLoading(false);
+        setLoadingStage('');
+        setActiveVideoId(null);
+        finalizeCompletedVideo(data);
+      } else {
+        startPollingStatus(data.video_id);
+      }
     } catch (err) {
-      setError(
-        err.message || 'Something went wrong during video processing.'
-      );
-    } finally {
-      clearTimeout(stageTimer1);
-      clearTimeout(stageTimer2);
+      stopPolling();
       setLoading(false);
       setLoadingStage('');
+      setError(err.message || 'Something went wrong during video upload.');
+    }
+  };
+
+  const handleRetry = async () => {
+    if (!activeVideoId || loading) return;
+    setLoading(true);
+    setError('');
+    setProcessingProgress(10);
+    setLoadingStage('Retrying background processing…');
+
+    try {
+      const res = await authFetch(`/videos/${encodeURIComponent(activeVideoId)}/retry`, {
+        method: 'POST',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || 'Retry failed.');
+      }
+      startPollingStatus(activeVideoId);
+    } catch (err) {
+      setLoading(false);
+      setLoadingStage('');
+      setError(err.message || 'Failed to retry processing.');
     }
   };
 
@@ -339,12 +421,27 @@ const UploadPage = ({ setVideoHistory }) => {
                 color: '#EF4444',
                 display: 'flex',
                 alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
                 gap: '0.75rem',
                 fontSize: '0.95rem',
               }}
             >
-              <AlertCircle size={20} style={{ flexShrink: 0 }} />
-              <span>{error}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                <AlertCircle size={20} style={{ flexShrink: 0 }} />
+                <span>{error}</span>
+              </div>
+              {activeVideoId && !loading && (
+                <button
+                  type="button"
+                  onClick={handleRetry}
+                  className="lumio-btn-secondary"
+                  style={{ padding: '0.45rem 0.9rem', fontSize: '0.85rem' }}
+                >
+                  <RefreshCw size={14} />
+                  <span>Retry Processing</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -515,13 +612,15 @@ const UploadPage = ({ setVideoHistory }) => {
                     marginTop: '0.5rem',
                   }}
                 >
-                  This may take 15–45 seconds depending on video length.
+                  {uploadProgress < 100
+                    ? `Uploading: ${uploadProgress}%`
+                    : `Stage Progress: ${processingProgress}% • Runs safely in background`}
                 </p>
 
                 <div
                   style={{
-                    width: '260px',
-                    height: '4px',
+                    width: '280px',
+                    height: '6px',
                     borderRadius: '999px',
                     background: 'var(--color-border)',
                     overflow: 'hidden',
@@ -529,12 +628,12 @@ const UploadPage = ({ setVideoHistory }) => {
                   }}
                 >
                   <div
-                    className="lumio-progress-bar-glow"
                     style={{
-                      width: '100%',
+                      width: `${Math.max(5, uploadProgress < 100 ? uploadProgress : processingProgress)}%`,
                       height: '100%',
                       background: 'var(--gradient-primary)',
                       borderRadius: '999px',
+                      transition: 'width 0.35s ease',
                     }}
                   />
                 </div>

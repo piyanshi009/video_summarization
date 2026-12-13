@@ -6,19 +6,33 @@ from pathlib import Path
 from mimetypes import guess_type
 
 import subprocess
-from fastapi import FastAPI, UploadFile, File, HTTPException, Body, Depends
+from fastapi import FastAPI, UploadFile, File, HTTPException, Body, Depends, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
-from faster_whisper import WhisperModel
 
 from backend.services.auth_service import get_current_user
+from backend.services.firestore_store import (
+    load_artifact,
+    load_cached_json_artifact,
+    mark_study_task_completed,
+    merge_artifact,
+    update_video_record,
+)
 from backend.services.video_store import (
     register_video,
     list_user_videos,
     verify_video_ownership,
     delete_user_video,
 )
-from backend.services.summerizer import generate_summary, generate_content
+from backend.services.video_processor import (
+    ACTIVE_STATUSES,
+    STAGE_PROGRESS,
+    enqueue_video_processing,
+    find_uploaded_video_path,
+    is_job_active,
+)
+from backend.services.summerizer import generate_content
 from backend.services.chat_service import generate_chat_response
 from backend.services.quiz import generate_quiz, _load_quiz
 from backend.services.rag_service import (
@@ -62,10 +76,18 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 
+@app.get("/")
+@app.get("/health")
+async def health_check():
+    """Health check endpoint for Render and frontend Settings status."""
+    return {"status": "ok", "service": "Lumio AI Backend"}
+
+
 @app.get("/videos")
 async def get_my_videos(current_user: dict = Depends(get_current_user)):
-    """List only videos owned by the authenticated user."""
-    return {"videos": list_user_videos(current_user["uid"])}
+    """List only videos owned by the authenticated user from Firestore."""
+    videos = await run_in_threadpool(list_user_videos, current_user["uid"])
+    return {"videos": videos}
 
 
 @app.delete("/videos/{video_id}")
@@ -74,7 +96,7 @@ async def remove_my_video(
     current_user: dict = Depends(get_current_user),
 ):
     """Delete a video and all associated artifacts owned by the authenticated user."""
-    return delete_user_video(video_id, current_user["uid"])
+    return await run_in_threadpool(delete_user_video, video_id, current_user["uid"])
 
 
 @app.get("/transcript/{video_id}")
@@ -82,57 +104,40 @@ async def get_transcript(
     video_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    verify_video_ownership(video_id, current_user["uid"])
-    transcript_file = OUTPUT_DIR / f"{video_id}_transcript.json"
+    uid = current_user["uid"]
+    await run_in_threadpool(verify_video_ownership, video_id, uid)
 
-    if not transcript_file.exists():
+    data = await run_in_threadpool(
+        load_cached_json_artifact,
+        OUTPUT_DIR,
+        f"{video_id}_transcript.json",
+        uid,
+        video_id,
+        "transcript",
+    )
+
+    if not data:
         raise HTTPException(
             status_code=404,
             detail="Transcript not found for this video"
         )
 
-    try:
-        with open(transcript_file, "r", encoding="utf-8") as f:
-            data = json.load(f)
-
-        return data
-
-    except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to load transcript: {str(e)}"
-        )
-FFMPEG_PATH = (
-    os.getenv("FFMPEG_PATH")
-    or shutil.which("ffmpeg")
-    or r"C:\Users\DELL\Downloads\ffmpeg-9.0-essentials_build"
-       r"\ffmpeg-9.0-essentials_build\bin\ffmpeg.exe"
-)
-
-# Load Whisper model
-model = WhisperModel(
-    "base",
-    device="cpu",
-    compute_type="int8"
-)
+    return data
+MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "500"))
+MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
+UPLOAD_CHUNK_BYTES = 1024 * 1024  # 1 MB streamed chunks
 
 
 # =========================================================
-# VIDEO UPLOAD + TRANSCRIPTION + SUMMARY
+# VIDEO UPLOAD (FAST STREAMING SAVE + BACKGROUND QUEUE)
 # =========================================================
 
-@app.post("/upload")
+@app.post("/upload", status_code=status.HTTP_202_ACCEPTED)
 async def upload_video(
     file: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
 ):
-
-    allowed_extensions = {
-        ".mp4",
-        ".mov",
-        ".mkv",
-        ".webm"
-    }
+    allowed_extensions = {".mp4", ".mov", ".mkv", ".webm"}
 
     original_filename = file.filename or "video.mp4"
     extension = Path(original_filename).suffix.lower()
@@ -140,158 +145,215 @@ async def upload_video(
     if extension not in allowed_extensions:
         raise HTTPException(
             status_code=400,
-            detail="Unsupported video format"
+            detail="Unsupported video format. Please upload MP4, MOV, MKV, or WebM.",
         )
 
     video_id = str(uuid.uuid4())
-
     video_path = UPLOAD_DIR / f"{video_id}{extension}"
-    audio_path = UPLOAD_DIR / f"{video_id}.wav"
+    uid = current_user["uid"]
+    saved = False
 
     try:
-
-        # 1. Save uploaded video
+        total_bytes = 0
         with open(video_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+            while True:
+                chunk = await file.read(UPLOAD_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > MAX_UPLOAD_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"File exceeds maximum supported size of {MAX_UPLOAD_MB} MB.",
+                    )
+                buffer.write(chunk)
 
-        # 2. Extract audio using FFmpeg
-        command = [
-            str(FFMPEG_PATH),
-            "-y",
-            "-i",
-            str(video_path),
-            "-vn",
-            "-acodec",
-            "pcm_s16le",
-            "-ar",
-            "16000",
-            "-ac",
-            "1",
-            str(audio_path)
-        ]
+        if total_bytes == 0:
+            raise HTTPException(status_code=400, detail="Uploaded video file is empty.")
 
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True
-        )
+        saved = True
 
-        if result.returncode != 0:
-            raise RuntimeError(
-                f"FFmpeg failed: {result.stderr}"
-            )
-
-        # 3. Transcribe audio using Whisper
-        segments, info = model.transcribe(
-            str(audio_path),
-            beam_size=5
-        )
-
-        transcript = []
-
-        for segment in segments:
-            transcript.append({
-                "start": segment.start,
-                "end": segment.end,
-                "text": segment.text.strip()
-            })
-
-        transcript_text = " ".join(
-            item["text"] for item in transcript
-        )
-
-        # 4. Generate summary
-        summary = None
-        summary_error = None
-
-        try:
-            summary = generate_summary(transcript_text)
-
-        except Exception as e:
-            summary_error = str(e)
-            print("Summary generation error:", e)
-
-        # 5. Save transcript
-        transcript_data = {
-            "video_id": video_id,
-            "language": info.language,
-            "segments": transcript,
-            "summary": summary,
-            "summary_error": summary_error
-        }
-
-        transcript_file = (
-            OUTPUT_DIR / f"{video_id}_transcript.json"
-        )
-
-        with open(
-            transcript_file,
-            "w",
-            encoding="utf-8"
-        ) as f:
-            json.dump(
-                transcript_data,
-                f,
-                indent=2,
-                ensure_ascii=False
-            )
-
-        # 6. Prepare and index transcript chunks for RAG
-        try:
-            index_video_transcript(video_id=video_id, transcript_segments=transcript)
-        except Exception as rag_err:
-            print(f"Non-fatal RAG index creation warning for {video_id}: {rag_err}")
-
-        # 7. Register video ownership metadata
-        duration_sec = round(float(transcript[-1]["end"]), 2) if transcript else 0.0
-        record = register_video(
+        # Register immediately in Firestore as queued so upload returns fast
+        record = await run_in_threadpool(
+            register_video,
             video_id=video_id,
-            user_id=current_user["uid"],
+            user_id=uid,
             filename=original_filename,
-            language=info.language,
-            summary=summary,
-            summary_error=summary_error,
-            duration=duration_sec,
+            language="en",
+            summary=None,
+            summary_error=None,
+            status_value="queued",
+            duration=0.0,
+            transcript_status="pending",
+            processing_stage="Queued for background processing…",
+            progress=STAGE_PROGRESS["queued"],
         )
+
+        # Enqueue background FFmpeg + Whisper + Summary + RAG pipeline
+        enqueue_video_processing(video_id=video_id, user_id=uid)
 
         return {
             "video_id": video_id,
-            "user_id": current_user["uid"],
+            "user_id": uid,
             "filename": original_filename,
             "upload_date": record["upload_date"],
             "duration": record["duration"],
             "status": record["status"],
-            "language": info.language,
-            "transcript": transcript,
-            "summary": summary,
-            "summary_generated": record["summary_generated"],
-            "summary_error": summary_error
+            "processing_stage": record["processing_stage"],
+            "progress": record["progress"],
+            "transcript_status": record["transcript_status"],
+            "language": record["language"],
+            "summary": None,
+            "summary_generated": False,
+            "summary_error": None,
+            "study_tasks_completed": record.get("study_tasks_completed", {}),
         }
 
     except HTTPException:
+        if not saved and video_path.exists():
+            try:
+                video_path.unlink()
+            except Exception:
+                pass
         raise
 
     except Exception as e:
-        print("Upload error:", str(e))
-
-        raise HTTPException(
-            status_code=500,
-            detail=str(e)
-        )
-
-    finally:
-
-        # Remove temporary extracted audio
-        if audio_path.exists():
+        if not saved and video_path.exists():
             try:
-                audio_path.unlink()
+                video_path.unlink()
             except Exception:
                 pass
+        print("Upload error:", str(e))
+        raise HTTPException(status_code=500, detail=str(e))
+
+    finally:
+        await file.close()
+
+
+@app.get("/videos/{video_id}/status")
+async def get_video_status(
+    video_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Return real-time Firestore processing status and recover interrupted jobs if media exists."""
+    uid = current_user["uid"]
+    record = await run_in_threadpool(verify_video_ownership, video_id, uid)
+
+    current_status = record.get("status", "completed")
+    if current_status in ACTIVE_STATUSES and not is_job_active(video_id):
+        # Recover interrupted job if media or transcript still exists on this host
+        media_exists = find_uploaded_video_path(video_id) is not None
+        transcript_exists = (OUTPUT_DIR / f"{video_id}_transcript.json").exists()
+        if media_exists or transcript_exists:
+            enqueue_video_processing(video_id=video_id, user_id=uid)
+        else:
+            await run_in_threadpool(
+                update_video_record,
+                uid,
+                video_id,
+                {
+                    "status": "failed",
+                    "processing_stage": "Interrupted before completion",
+                    "progress": 0,
+                    "error_message": "Processing was interrupted by a server restart. Please retry or re-upload.",
+                },
+            )
+            record = await run_in_threadpool(verify_video_ownership, video_id, uid)
+
+    return {
+        "video_id": video_id,
+        "user_id": uid,
+        "filename": record.get("filename", ""),
+        "status": record.get("status", "completed"),
+        "processing_stage": record.get("processing_stage", "Completed"),
+        "progress": record.get("progress", 100 if record.get("status") == "completed" else 0),
+        "error_message": record.get("error_message"),
+        "processing_duration": record.get("processing_duration"),
+        "upload_date": record.get("upload_date"),
+        "updated_at": record.get("updated_at"),
+        "duration": record.get("duration", 0.0),
+        "language": record.get("language", "en"),
+        "transcript_status": record.get("transcript_status", "completed"),
+        "summary": record.get("summary"),
+        "summary_generated": bool(record.get("summary_generated")),
+        "summary_error": record.get("summary_error"),
+        "study_tasks_completed": record.get("study_tasks_completed", {}),
+    }
+
+
+@app.post("/videos/{video_id}/retry")
+async def retry_video_job(
+    video_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Safely retry a failed or interrupted video processing job without duplicating completed stages."""
+    uid = current_user["uid"]
+    record = await run_in_threadpool(verify_video_ownership, video_id, uid)
+
+    if record.get("status") == "completed":
+        return {
+            "video_id": video_id,
+            "status": "completed",
+            "processing_stage": "Completed",
+            "progress": 100,
+        }
+
+    if is_job_active(video_id):
+        return {
+            "video_id": video_id,
+            "status": record.get("status", "queued"),
+            "processing_stage": record.get("processing_stage", "Already processing…"),
+            "progress": record.get("progress", 10),
+        }
+
+    await run_in_threadpool(
+        update_video_record,
+        uid,
+        video_id,
+        {
+            "status": "queued",
+            "processing_stage": "Queued for retry…",
+            "progress": STAGE_PROGRESS["queued"],
+            "error_message": None,
+        },
+    )
+    enqueue_video_processing(video_id=video_id, user_id=uid)
+
+    return {
+        "video_id": video_id,
+        "status": "queued",
+        "processing_stage": "Queued for retry…",
+        "progress": STAGE_PROGRESS["queued"],
+    }
 
 
 # =========================================================
 # STUDY MATERIAL GENERATION
 # =========================================================
+
+@app.get("/study/{video_id}")
+async def get_study_material(
+    video_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Fetch saved Study Space materials (notes, flashcards, revision, quiz) from Firestore."""
+    uid = current_user["uid"]
+    await run_in_threadpool(verify_video_ownership, video_id, uid)
+
+    study_doc = await run_in_threadpool(load_artifact, uid, video_id, "study") or {}
+    study = {k: v for k, v in study_doc.items() if k != "updated_at"}
+
+    # Merge saved structured quiz if not already in study doc
+    if "quiz" not in study:
+        existing_quiz = await run_in_threadpool(_load_quiz, video_id, uid)
+        if existing_quiz:
+            study["quiz"] = json.dumps(existing_quiz, ensure_ascii=False)
+
+    return {
+        "video_id": video_id,
+        "study": study,
+    }
+
 
 @app.post("/study/generate")
 async def generate_study_material(
@@ -302,6 +364,7 @@ async def generate_study_material(
     video_id = request.get("video_id")
     task = request.get("task")
     transcript = request.get("transcript", "")
+    uid = current_user["uid"]
 
     if not video_id:
         raise HTTPException(
@@ -309,7 +372,7 @@ async def generate_study_material(
             detail="video_id is required"
         )
 
-    verify_video_ownership(video_id, current_user["uid"])
+    await run_in_threadpool(verify_video_ownership, video_id, uid)
 
     if not task:
         raise HTTPException(
@@ -318,22 +381,23 @@ async def generate_study_material(
         )
 
     if not transcript:
-        # Attempt to load from saved transcript if missing
-        transcript_file = OUTPUT_DIR / f"{video_id}_transcript.json"
-        if transcript_file.exists():
-            try:
-                with open(transcript_file, "r", encoding="utf-8") as f:
-                    t_data = json.load(f)
-                    if isinstance(t_data, dict):
-                        if "segments" in t_data and isinstance(t_data["segments"], list):
-                            transcript = " ".join(seg.get("text", "") for seg in t_data["segments"]).strip()
-                        elif "transcript" in t_data:
-                            if isinstance(t_data["transcript"], list):
-                                transcript = " ".join(seg.get("text", "") for seg in t_data["transcript"]).strip()
-                            elif isinstance(t_data["transcript"], str):
-                                transcript = t_data["transcript"]
-            except Exception:
-                pass
+        # Attempt to load from local cache or Firestore transcript artifact
+        t_data = await run_in_threadpool(
+            load_cached_json_artifact,
+            OUTPUT_DIR,
+            f"{video_id}_transcript.json",
+            uid,
+            video_id,
+            "transcript",
+        )
+        if isinstance(t_data, dict):
+            if "segments" in t_data and isinstance(t_data["segments"], list):
+                transcript = " ".join(seg.get("text", "") for seg in t_data["segments"]).strip()
+            elif "transcript" in t_data:
+                if isinstance(t_data["transcript"], list):
+                    transcript = " ".join(seg.get("text", "") for seg in t_data["transcript"]).strip()
+                elif isinstance(t_data["transcript"], str):
+                    transcript = t_data["transcript"]
 
     if not transcript:
         raise HTTPException(
@@ -344,11 +408,19 @@ async def generate_study_material(
     # Dedicated structured handling for AI Quiz
     if task == "quiz":
         try:
-            quiz_result = generate_quiz(video_id=video_id, force=True, transcript_text=transcript)
+            quiz_result = await run_in_threadpool(
+                generate_quiz,
+                video_id=video_id,
+                force=True,
+                transcript_text=transcript,
+                user_id=uid,
+            )
+            quiz_json = json.dumps(quiz_result, ensure_ascii=False)
+            await run_in_threadpool(merge_artifact, uid, video_id, "study", {"quiz": quiz_json})
             return {
                 "video_id": video_id,
                 "task": task,
-                "content": json.dumps(quiz_result, ensure_ascii=False)
+                "content": quiz_json
             }
         except Exception as e:
             print("Quiz generation error:", e)
@@ -422,7 +494,9 @@ Transcript:
 """
 
     try:
-        content = generate_content(prompt)
+        content = await run_in_threadpool(generate_content, prompt)
+        await run_in_threadpool(merge_artifact, uid, video_id, "study", {task: content})
+        await run_in_threadpool(mark_study_task_completed, uid, video_id, task)
 
         return {
             "video_id": video_id,
@@ -442,8 +516,9 @@ async def get_quiz(
     video_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    verify_video_ownership(video_id, current_user["uid"])
-    existing = _load_quiz(video_id)
+    uid = current_user["uid"]
+    await run_in_threadpool(verify_video_ownership, video_id, uid)
+    existing = await run_in_threadpool(_load_quiz, video_id, uid)
     if not existing:
         return {
             "video_id": video_id,
@@ -467,9 +542,10 @@ async def get_highlights(
     video_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    verify_video_ownership(video_id, current_user["uid"])
+    uid = current_user["uid"]
+    await run_in_threadpool(verify_video_ownership, video_id, uid)
 
-    existing = _load_highlights(video_id)
+    existing = await run_in_threadpool(_load_highlights, video_id, uid)
 
     if not existing:
         return {
@@ -492,6 +568,7 @@ async def post_generate_highlights(
 
     video_id = request.get("video_id")
     force = request.get("force", False)
+    uid = current_user["uid"]
 
     if not video_id:
         raise HTTPException(
@@ -499,12 +576,14 @@ async def post_generate_highlights(
             detail="video_id required in request body"
         )
 
-    verify_video_ownership(video_id, current_user["uid"])
+    await run_in_threadpool(verify_video_ownership, video_id, uid)
 
     try:
-        data = generate_highlights(
+        data = await run_in_threadpool(
+            generate_highlights,
             video_id,
-            force=bool(force)
+            force=bool(force),
+            user_id=uid,
         )
 
         return data
@@ -534,6 +613,7 @@ async def chat(
     video_id = request.get("video_id")
     message = request.get("message")
     transcript = request.get("transcript", "")
+    uid = current_user["uid"]
 
     if not message:
         raise HTTPException(
@@ -547,27 +627,28 @@ async def chat(
             detail="video_id is required"
         )
 
-    verify_video_ownership(video_id, current_user["uid"])
+    await run_in_threadpool(verify_video_ownership, video_id, uid)
 
-    # If transcript is empty in request, load it from disk using video_id
+    # If transcript is empty in request, load from local cache or Firestore
     if not transcript and video_id:
-        transcript_file = OUTPUT_DIR / f"{video_id}_transcript.json"
-        if transcript_file.exists():
-            try:
-                with open(transcript_file, "r", encoding="utf-8") as f:
-                    t_data = json.load(f)
-                    if isinstance(t_data, dict):
-                        if "segments" in t_data and isinstance(t_data["segments"], list):
-                            transcript = " ".join(seg.get("text", "") for seg in t_data["segments"]).strip()
-                        elif "transcript" in t_data:
-                            if isinstance(t_data["transcript"], list):
-                                transcript = " ".join(seg.get("text", "") for seg in t_data["transcript"]).strip()
-                            elif isinstance(t_data["transcript"], str):
-                                transcript = t_data["transcript"]
-                        elif "full_text" in t_data and isinstance(t_data["full_text"], str):
-                            transcript = t_data["full_text"]
-            except Exception as e:
-                print(f"Error reading transcript for chat: {e}")
+        t_data = await run_in_threadpool(
+            load_cached_json_artifact,
+            OUTPUT_DIR,
+            f"{video_id}_transcript.json",
+            uid,
+            video_id,
+            "transcript",
+        )
+        if isinstance(t_data, dict):
+            if "segments" in t_data and isinstance(t_data["segments"], list):
+                transcript = " ".join(seg.get("text", "") for seg in t_data["segments"]).strip()
+            elif "transcript" in t_data:
+                if isinstance(t_data["transcript"], list):
+                    transcript = " ".join(seg.get("text", "") for seg in t_data["transcript"]).strip()
+                elif isinstance(t_data["transcript"], str):
+                    transcript = t_data["transcript"]
+            elif "full_text" in t_data and isinstance(t_data["full_text"], str):
+                transcript = t_data["full_text"]
 
     # RAG: Retrieve the most semantically relevant transcript chunks
     retrieved_chunks = []
@@ -575,13 +656,24 @@ async def chat(
 
     if video_id:
         try:
-            retrieved_chunks = retrieve_relevant_chunks(video_id=video_id, query=message, top_k=4)
+            retrieved_chunks = await run_in_threadpool(
+                retrieve_relevant_chunks,
+                video_id=video_id,
+                query=message,
+                top_k=4,
+                user_id=uid,
+            )
         except Exception as rag_err:
             print(f"RAG retrieval warning for {video_id}: {rag_err}")
 
         # Visual Frame Analysis: Retrieve matching presentation slides/diagrams/charts
         try:
-            visual_context = get_relevant_visual_context(video_id=video_id, query=message)
+            visual_context = await run_in_threadpool(
+                get_relevant_visual_context,
+                video_id=video_id,
+                query=message,
+                user_id=uid,
+            )
         except Exception as vis_err:
             print(f"Visual context retrieval warning for {video_id}: {vis_err}")
 
@@ -630,7 +722,7 @@ User question:
 """
 
     try:
-        response = generate_chat_response(prompt)
+        response = await run_in_threadpool(generate_chat_response, prompt)
 
         return {
             "video_id": video_id,
@@ -675,8 +767,8 @@ async def get_rag_info(
     video_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    verify_video_ownership(video_id, current_user["uid"])
-    idx = load_rag_index(video_id)
+    await run_in_threadpool(verify_video_ownership, video_id, current_user["uid"])
+    idx = await run_in_threadpool(load_rag_index, video_id)
     if not idx:
         return {
             "video_id": video_id,
@@ -707,9 +799,10 @@ async def rebuild_rag_index(
     video_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    verify_video_ownership(video_id, current_user["uid"])
+    uid = current_user["uid"]
+    await run_in_threadpool(verify_video_ownership, video_id, uid)
     try:
-        idx = index_video_transcript(video_id=video_id, force=True)
+        idx = await run_in_threadpool(index_video_transcript, video_id=video_id, force=True, user_id=uid)
         return {
             "video_id": video_id,
             "status": "success",
@@ -729,17 +822,21 @@ async def get_visual_analysis(
     video_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    verify_video_ownership(video_id, current_user["uid"])
-    visual_json_path = OUTPUT_DIR / f"{video_id}_visual.json"
-    if visual_json_path.exists():
-        try:
-            with open(visual_json_path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
+    uid = current_user["uid"]
+    await run_in_threadpool(verify_video_ownership, video_id, uid)
+    cached = await run_in_threadpool(
+        load_cached_json_artifact,
+        OUTPUT_DIR,
+        f"{video_id}_visual.json",
+        uid,
+        video_id,
+        "visual",
+    )
+    if cached:
+        return cached
 
     try:
-        return analyze_video_visuals(video_id=video_id)
+        return await run_in_threadpool(analyze_video_visuals, video_id=video_id, user_id=uid)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Visual frame analysis failed: {str(e)}")
 
@@ -749,9 +846,10 @@ async def trigger_visual_analysis(
     video_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    verify_video_ownership(video_id, current_user["uid"])
+    uid = current_user["uid"]
+    await run_in_threadpool(verify_video_ownership, video_id, uid)
     try:
-        data = analyze_video_visuals(video_id=video_id, force=True)
+        data = await run_in_threadpool(analyze_video_visuals, video_id=video_id, force=True, user_id=uid)
         return data
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Visual analysis failed: {str(e)}")
@@ -763,7 +861,7 @@ async def get_frame_image(
     filename: str,
     current_user: dict = Depends(get_current_user),
 ):
-    verify_video_ownership(video_id, current_user["uid"])
+    await run_in_threadpool(verify_video_ownership, video_id, current_user["uid"])
     frame_path = FRAMES_DIR / video_id / filename
     if not frame_path.exists():
         raise HTTPException(status_code=404, detail="Frame not found")
@@ -779,7 +877,7 @@ async def get_video(
     video_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    verify_video_ownership(video_id, current_user["uid"])
+    await run_in_threadpool(verify_video_ownership, video_id, current_user["uid"])
 
     # Find the original uploaded video
     matches = list(
