@@ -1,15 +1,12 @@
 
 import React, { useState, useEffect } from 'react';
 import { 
-  Settings as SettingsIcon, 
   Moon, 
   Sun, 
   Cpu, 
   Database, 
   CheckCircle2, 
   Trash2, 
-  Info, 
-  Sparkles,
   RefreshCw
 } from 'lucide-react';
 import { API_BASE, authFetch } from '../utils/api';

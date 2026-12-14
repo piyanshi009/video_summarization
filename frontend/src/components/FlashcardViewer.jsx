@@ -8,12 +8,8 @@ import {
   Shuffle, 
   CheckCircle2, 
   RefreshCw, 
-  Eye, 
   RotateCcw,
-  Sparkles,
-  BookOpen,
-  HelpCircle,
-  Award
+  HelpCircle
 } from 'lucide-react';
 
 /**

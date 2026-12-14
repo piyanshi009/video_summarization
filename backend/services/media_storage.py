@@ -5,9 +5,13 @@ from urllib.parse import quote
 
 import firebase_admin
 import requests
+from dotenv import load_dotenv
 from firebase_admin import storage as fb_storage
 
 from .auth_service import _init_firebase_admin
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+load_dotenv(PROJECT_ROOT / ".env")
 
 # =========================================================
 # SHARED CLOUD OBJECT STORAGE (SUPABASE / FIREBASE STORAGE)

@@ -8,8 +8,7 @@ import {
   BookOpen, 
   MessageSquareText, 
   Settings,
-  Cpu,
-  Layers
+  Cpu
 } from 'lucide-react';
 
 const Sidebar = ({ isMobileOpen, closeMobileMenu }) => {

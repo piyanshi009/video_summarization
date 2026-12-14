@@ -9,7 +9,6 @@ import {
   Copy, 
   Download, 
   ArrowLeft, 
-  CheckCircle2, 
   MessageSquareText 
 } from 'lucide-react';
 

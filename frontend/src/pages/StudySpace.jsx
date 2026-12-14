@@ -4,7 +4,6 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import FlashcardViewer from "../components/FlashcardViewer";
 import QuizViewer from "../components/EnhancedQuizViewer.jsx";
-import { useAuth } from "../context/AuthContext";
 import { authFetch } from "../utils/api";
 
 import {
@@ -29,7 +28,6 @@ import {
 function StudySpace({ videoHistory = [], refreshVideos }) {
   const { videoId: routeVideoId } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
 
   const [selectedId, setSelectedId] = useState(() => {
     if (routeVideoId) return routeVideoId;

@@ -10,8 +10,8 @@ from typing import List, Dict, Any, Optional
 
 from dotenv import load_dotenv
 from openai import OpenAI
-from .firestore_store import load_cached_json_artifact, save_cached_json_artifact
-from .media_storage import upload_file_to_cloud
+from .firestore_store import get_video_record, load_cached_json_artifact, save_cached_json_artifact
+from .media_storage import download_file_from_cloud, upload_file_to_cloud
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 OUTPUT_DIR = PROJECT_ROOT / "outputs"
@@ -96,12 +96,29 @@ def extract_video_frames(
     video_id: str,
     target_interval_sec: float = 20.0,
     max_frames: int = 15,
+    user_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
     Extracts representative visual keyframes from the video at regular intervals
     or scene changes and stores them in outputs/frames/{video_id}/.
     """
     video_path = _find_video_file(video_id)
+    if (not video_path or not video_path.exists()) and user_id:
+        record = get_video_record(user_id=user_id, video_id=video_id) or {}
+        cloud_key = record.get("media_storage_path")
+        candidates = [cloud_key] if cloud_key else [
+            f"users/{user_id}/videos/{video_id}/source{ext}"
+            for ext in (".mp4", ".mov", ".mkv", ".webm")
+        ]
+        for key in candidates:
+            if not key:
+                continue
+            ext = Path(key).suffix or ".mp4"
+            target_path = UPLOAD_DIR / f"{video_id}{ext}"
+            if download_file_from_cloud(key, target_path):
+                video_path = target_path
+                break
+
     if not video_path or not video_path.exists():
         raise FileNotFoundError(f"Video file not found for video_id: {video_id}")
 
@@ -280,7 +297,7 @@ def analyze_video_visuals(video_id: str, force: bool = False, user_id: Optional[
             return cached
 
     # Extract key frames
-    frames = extract_video_frames(video_id=video_id)
+    frames = extract_video_frames(video_id=video_id, user_id=user_id)
     if not frames:
         return {
             "video_id": video_id,

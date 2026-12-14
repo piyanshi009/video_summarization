@@ -160,8 +160,19 @@ def process_video_job(video_id: str, user_id: str) -> None:
 
         # Ensure source video is uploaded to shared cloud storage if available locally
         if video_path and video_path.exists() and not media_storage_path:
-            cloud_key = f"users/{user_id}/videos/{video_id}/source{video_path.suffix.lower()}"
-            uploaded_key = upload_file_to_cloud(video_path, cloud_key, content_type="video/mp4")
+            ext_lower = video_path.suffix.lower()
+            mime_map = {
+                ".mp4": "video/mp4",
+                ".mov": "video/quicktime",
+                ".mkv": "video/x-matroska",
+                ".webm": "video/webm",
+            }
+            cloud_key = f"users/{user_id}/videos/{video_id}/source{ext_lower}"
+            uploaded_key = upload_file_to_cloud(
+                video_path,
+                cloud_key,
+                content_type=mime_map.get(ext_lower, "application/octet-stream"),
+            )
             if uploaded_key:
                 media_storage_path = uploaded_key
                 update_video_record(

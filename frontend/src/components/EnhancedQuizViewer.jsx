@@ -131,7 +131,7 @@ function parseOptions(optionLines, correctAnsText) {
   if (!optionLines || !optionLines.length) return options;
 
   let correctLetter = null;
-  const letterMatch = correctAnsText ? correctAnsText.match(/^([A-D])(?:[\.)\s]|$)/i) : null;
+  const letterMatch = correctAnsText ? correctAnsText.match(/^([A-D])(?:[.)\s]|$)/i) : null;
   if (letterMatch) {
     correctLetter = letterMatch[1].toUpperCase();
   }
@@ -149,7 +149,7 @@ function parseOptions(optionLines, correctAnsText) {
     }
 
     // Check lettered options: "A) Option" or "A. Option" or "* A) Option"
-    const letterOptionMatch = raw.match(/^(?:[-*]\s*)?([A-D])[\.)]\s*(.*)$/i);
+    const letterOptionMatch = raw.match(/^(?:[-*]\s*)?([A-D])[.)]\s*(.*)$/i);
     if (letterOptionMatch) {
       const letter = letterOptionMatch[1].toUpperCase();
       const text = letterOptionMatch[2].trim();
@@ -185,7 +185,7 @@ function parseSplitSections(qSection, aSection) {
   const rawQBlocks = [];
   let currentQBlock = null;
 
-  const itemRegex = /^\s*(?:(\d+)[\.)]|(?:Q|Question)\s*(\d+)[:.]?)\s*(.*)/i;
+  const itemRegex = /^\s*(?:(\d+)[.)]|(?:Q|Question)\s*(\d+)[:.]?)\s*(.*)/i;
 
   for (const raw of qLines) {
     const line = raw.trim();
@@ -245,7 +245,7 @@ function parseSplitSections(qSection, aSection) {
 
     for (let i = 1; i < fullTextLines.length; i++) {
       const ln = fullTextLines[i];
-      if (/^(?:[A-D][\.)]|[-*]\s*\[[ xX]\]|[-*]\s*[A-D][\.)])/i.test(ln)) {
+      if (/^(?:[A-D][.)]|[-*]\s*\[[ xX]\]|[-*]\s*[A-D][.)])/i.test(ln)) {
         optionLines.push(ln);
       } else if (optionLines.length === 0) {
         questionText += ' ' + ln;
@@ -287,7 +287,7 @@ function parseInlineQuestions(text) {
   let currentBlock = [];
 
   const headingStart = /^#{1,4}\s+/;
-  const numStart = /^\s*(?:\d+[\.)]|(?:Q|Question)\s*\d*[:.]?)\s+/i;
+  const numStart = /^\s*(?:\d+[.)]|(?:Q|Question)\s*\d*[:.]?)\s+/i;
   const hasHeadings = lines.some((l) => headingStart.test(l.trim()) && /question|\d/i.test(l));
 
   for (const raw of lines) {
@@ -346,7 +346,7 @@ function parseInlineQuestions(text) {
         continue;
       }
 
-      if (!foundAnswer && /^(?:[A-D][\.)]|[-*]\s*\[[ xX]\]|[-*]\s*[A-D][\.)])/i.test(ln)) {
+      if (!foundAnswer && /^(?:[A-D][.)]|[-*]\s*\[[ xX]\]|[-*]\s*[A-D][.)])/i.test(ln)) {
         optionLines.push(ln);
       } else if (!foundAnswer && optionLines.length === 0) {
         questionLine += ' ' + ln;
