@@ -1,6 +1,9 @@
 import json
-import uuid
+import os
 import re
+import shutil
+import subprocess
+import uuid
 from pathlib import Path
 from typing import Optional
 from fastapi import HTTPException
@@ -13,8 +16,19 @@ from .firestore_store import (
 
 # Project directories (same as main.py)
 PROJECT_DIR = Path(__file__).resolve().parents[2]
+DATA_DIR = PROJECT_DIR / "data"
+UPLOAD_DIR = DATA_DIR / "uploads"
 OUTPUT_DIR = PROJECT_DIR / "outputs"
+HIGHLIGHTS_DIR = OUTPUT_DIR / "highlights"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+HIGHLIGHTS_DIR.mkdir(parents=True, exist_ok=True)
+
+FFMPEG_PATH = (
+    os.getenv("FFMPEG_PATH")
+    or shutil.which("ffmpeg")
+    or r"C:\Users\DELL\Downloads\ffmpeg-9.0-essentials_build"
+       r"\ffmpeg-9.0-essentials_build\bin\ffmpeg.exe"
+)
 
 def _extract_json(raw: str) -> str:
     """Extract JSON from AI response, handling optional markdown fences."""
@@ -230,3 +244,89 @@ def generate_highlights(video_id: str, force: bool = False, user_id: Optional[st
     # Adaptive selection
     final_highlights = _select_adaptive(non_redundant, video_duration)
     return _save_highlights(video_id, final_highlights, user_id=user_id)
+
+
+def _find_source_video(video_id: str) -> Optional[Path]:
+    """Locate the original uploaded video file (excluding temporary .wav)."""
+    for candidate in UPLOAD_DIR.glob(f"{video_id}.*"):
+        if candidate.is_file() and candidate.suffix.lower() != ".wav":
+            return candidate
+    return None
+
+
+def extract_highlight_clip(
+    video_id: str,
+    highlight_id: str,
+    start_time: float,
+    end_time: float,
+) -> Path:
+    """
+    Extract a browser-playable MP4 clip for a highlight using FFmpeg and cache it
+    under outputs/highlights/{video_id}/{highlight_id}.mp4.
+    """
+    clip_dir = HIGHLIGHTS_DIR / video_id
+    clip_dir.mkdir(parents=True, exist_ok=True)
+    clip_path = clip_dir / f"{highlight_id}.mp4"
+
+    if clip_path.exists() and clip_path.stat().st_size > 0:
+        return clip_path
+
+    source_video = _find_source_video(video_id)
+    if not source_video or not source_video.exists():
+        raise HTTPException(
+            status_code=404,
+            detail="Original video file is not available on the server to extract this highlight clip.",
+        )
+
+    start_sec = max(0.0, float(start_time))
+    duration_sec = max(0.5, float(end_time) - start_sec)
+
+    # Re-encode to H.264/AAC with +faststart for reliable HTML5 <video> playback & seeking
+    cmd = [
+        str(FFMPEG_PATH),
+        "-y",
+        "-ss",
+        f"{start_sec:.2f}",
+        "-i",
+        str(source_video),
+        "-t",
+        f"{duration_sec:.2f}",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-crf",
+        "26",
+        "-c:a",
+        "aac",
+        "-movflags",
+        "+faststart",
+        str(clip_path),
+    ]
+
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    if result.returncode != 0 or not clip_path.exists() or clip_path.stat().st_size == 0:
+        # Fallback to stream copy if libx264/aac is unavailable
+        fallback_cmd = [
+            str(FFMPEG_PATH),
+            "-y",
+            "-ss",
+            f"{start_sec:.2f}",
+            "-i",
+            str(source_video),
+            "-t",
+            f"{duration_sec:.2f}",
+            "-c",
+            "copy",
+            "-movflags",
+            "+faststart",
+            str(clip_path),
+        ]
+        fb_res = subprocess.run(fallback_cmd, capture_output=True, text=True, timeout=180)
+        if fb_res.returncode != 0 or not clip_path.exists() or clip_path.stat().st_size == 0:
+            raise HTTPException(
+                status_code=500,
+                detail=f"FFmpeg highlight clip extraction failed: {result.stderr[-300:] or fb_res.stderr[-300:]}",
+            )
+
+    return clip_path

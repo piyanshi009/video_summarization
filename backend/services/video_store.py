@@ -173,13 +173,13 @@ def delete_user_video(video_id: str, user_id: str) -> Dict[str, str]:
             except Exception:
                 pass
 
-    # 4. Remove extracted frames directory
-    frames_dir = FRAMES_DIR / video_id
-    if frames_dir.exists() and frames_dir.is_dir():
-        try:
-            shutil.rmtree(frames_dir)
-        except Exception:
-            pass
+    # 4. Remove extracted frames and highlight clips directories
+    for subdir in (FRAMES_DIR / video_id, OUTPUT_DIR / "highlights" / video_id):
+        if subdir.exists() and subdir.is_dir():
+            try:
+                shutil.rmtree(subdir)
+            except Exception:
+                pass
 
     # 5. Clean legacy JSON cache if present
     _remove_from_legacy_json(video_id)

@@ -1,7 +1,7 @@
 
 import React, { useEffect, useState, useCallback } from "react";
-import { useNavigate, useParams } from "react-router-dom";
-import { Film, Loader2, Sparkles, Clock, Play } from "lucide-react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { Film, Loader2, Sparkles, Clock, Play, UploadCloud } from "lucide-react";
 import { authFetch } from "../utils/api";
 
 const formatSec = (sec) => {
@@ -86,7 +86,7 @@ const HighlightsPage = ({ videoHistory = [] }) => {
   }, [fetchHighlights]);
 
   // Generate highlights using the selected video's actual ID
-  const generateHighlights = async () => {
+  const generateHighlights = async (force = false) => {
     if (!videoId) {
       setError("Please select a video first.");
       return;
@@ -103,7 +103,7 @@ const HighlightsPage = ({ videoHistory = [] }) => {
         },
         body: JSON.stringify({
           video_id: videoId,
-          force: false,
+          force: Boolean(force),
         }),
       });
 
@@ -143,7 +143,7 @@ const HighlightsPage = ({ videoHistory = [] }) => {
     }
   };
 
-  // Jump to a highlight timestamp
+  // Jump to a highlight clip player
   const handleJumpToMoment = (highlight) => {
     const time = Number(highlight.start_time ?? highlight.start) || 0;
     let end = Number(highlight.end_time ?? highlight.end);
@@ -154,9 +154,20 @@ const HighlightsPage = ({ videoHistory = [] }) => {
       }
     }
 
-    const query = end > time ? `?time=${time}&end=${end}` : `?time=${time}`;
-    navigate(`/player/${encodeURIComponent(videoId)}${query}`);
+    const params = new URLSearchParams();
+    if (highlight.id) params.set("highlight", highlight.id);
+    params.set("time", String(time));
+    if (end > time) params.set("end", String(end));
+    if (highlight.title) params.set("title", highlight.title);
+
+    navigate(`/player/${encodeURIComponent(videoId)}?${params.toString()}`);
   };
+
+  const selectedVideoObj = videoHistory.find(
+    (v) => (v.video_id ?? v.id ?? v._id) === videoId
+  );
+  const selectedVideoName =
+    selectedVideoObj?.filename || selectedVideoObj?.name || selectedVideoObj?.title || "";
 
   // All hooks are declared before conditional rendering
 
@@ -231,9 +242,15 @@ const HighlightsPage = ({ videoHistory = [] }) => {
               })}
             </select>
           ) : (
-            <p style={{ marginTop: "1rem" }}>
-              No videos found. Upload and process a video first.
-            </p>
+            <div style={{ marginTop: "1rem" }}>
+              <p style={{ marginBottom: "1rem" }}>
+                No videos found. Upload and process a video first.
+              </p>
+              <Link to="/upload" className="lumio-btn-primary">
+                <UploadCloud size={17} />
+                <span>Upload Video</span>
+              </Link>
+            </div>
           )}
         </div>
       </div>
@@ -354,7 +371,7 @@ const HighlightsPage = ({ videoHistory = [] }) => {
 
           <button
             className="lumio-btn-primary"
-            onClick={generateHighlights}
+            onClick={() => generateHighlights(false)}
             disabled={loading}
             style={{ marginTop: "1rem" }}
           >
@@ -381,7 +398,7 @@ const HighlightsPage = ({ videoHistory = [] }) => {
 
             <button
               className="lumio-btn-primary"
-              onClick={generateHighlights}
+              onClick={() => generateHighlights(true)}
               disabled={loading}
             >
               <Sparkles size={16} style={{ marginRight: "8px" }} />
@@ -396,53 +413,62 @@ const HighlightsPage = ({ videoHistory = [] }) => {
                 className="lumio-card"
                 style={{
                   marginBottom: "1rem",
-                  padding: "1.25rem",
+                  padding: "1.35rem",
                 }}
               >
-                <h3 style={{ marginBottom: "0.75rem" }}>
-                  {index + 1}. {highlight.title || "Untitled Highlight"}
-                </h3>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.75rem", flexWrap: "wrap", marginBottom: "0.65rem" }}>
+                  <h3 style={{ margin: 0 }}>
+                    {index + 1}. {highlight.title || "Untitled Highlight"}
+                  </h3>
+                  {highlight.category && (
+                    <span className="lumio-badge lumio-badge-primary">
+                      {highlight.category}
+                    </span>
+                  )}
+                </div>
+
+                {selectedVideoName && (
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.82rem", color: "var(--color-text-muted)", marginBottom: "0.65rem" }}>
+                    <Film size={14} />
+                    <span>{selectedVideoName}</span>
+                  </div>
+                )}
 
                 <p style={{ marginBottom: "1rem" }}>
                   {highlight.description || "No description available."}
                 </p>
 
-                {highlight.category && (
-                  <span className="badge">
-                    {highlight.category}
-                  </span>
-                )}
-
                 <div
                   style={{
                     display: "flex",
                     alignItems: "center",
-                    gap: "0.5rem",
-                    marginTop: "1rem",
+                    gap: "1.25rem",
+                    flexWrap: "wrap",
                     marginBottom: "1rem",
+                    fontSize: "0.9rem",
+                    color: "var(--color-text-secondary)",
                   }}
                 >
-                  <Clock size={16} />
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
+                    <Clock size={15} />
+                    <strong>Time:</strong> {formatSec(highlight.start_time)} – {formatSec(highlight.end_time)}
+                  </span>
 
-                  <strong>Time:</strong>
-
-                  {formatSec(highlight.start_time)} –{" "}
-                  {formatSec(highlight.end_time)}
+                  {highlight.duration != null && (
+                    <span>
+                      <strong>Duration:</strong> {highlight.duration}s
+                    </span>
+                  )}
                 </div>
 
-                {highlight.duration != null && (
-                  <p>
-                    <strong>Duration:</strong>{" "}
-                    {highlight.duration} seconds
-                  </p>
-                )}
-
                 <button
-                  className="lumio-btn-secondary"
+                  type="button"
+                  className="lumio-btn-primary"
                   onClick={() => handleJumpToMoment(highlight)}
+                  style={{ padding: "0.55rem 1.1rem", fontSize: "0.88rem" }}
                 >
-                  <Play size={16} style={{ marginRight: "8px" }} />
-                  Jump to Moment
+                  <Play size={15} />
+                  <span>Play Highlight</span>
                 </button>
               </div>
             ))}

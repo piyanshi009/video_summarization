@@ -533,7 +533,8 @@ async def get_quiz(
 
 from backend.services.highlights_v2 import (
     generate_highlights,
-    _load_highlights
+    _load_highlights,
+    extract_highlight_clip,
 )
 
 
@@ -598,6 +599,37 @@ async def post_generate_highlights(
             status_code=500,
             detail=f"Highlights generation failed: {str(e)}"
         )
+
+
+@app.get("/highlights/{video_id}/clip/{highlight_id}")
+async def get_highlight_clip(
+    video_id: str,
+    highlight_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Extract (if needed) and stream an individual FFmpeg highlight MP4 clip."""
+    uid = current_user["uid"]
+    await run_in_threadpool(verify_video_ownership, video_id, uid)
+
+    existing = await run_in_threadpool(_load_highlights, video_id, uid)
+    highlights = existing.get("highlights", []) if isinstance(existing, dict) else []
+    target = next((h for h in highlights if h.get("id") == highlight_id), None)
+    if not target:
+        raise HTTPException(status_code=404, detail="Highlight not found")
+
+    clip_path = await run_in_threadpool(
+        extract_highlight_clip,
+        video_id,
+        highlight_id,
+        float(target.get("start_time", 0)),
+        float(target.get("end_time", 0)),
+    )
+
+    return FileResponse(
+        path=clip_path,
+        media_type="video/mp4",
+        filename=f"{highlight_id}.mp4",
+    )
 
 
 # =========================================================
@@ -879,25 +911,32 @@ async def get_video(
 ):
     await run_in_threadpool(verify_video_ownership, video_id, current_user["uid"])
 
-    # Find the original uploaded video
-    matches = list(
-        UPLOAD_DIR.glob(f"{video_id}.*")
-    )
+    # Find the original uploaded video (exclude temporary .wav audio)
+    matches = [
+        p for p in UPLOAD_DIR.glob(f"{video_id}.*")
+        if p.is_file() and p.suffix.lower() != ".wav"
+    ]
 
     if not matches:
         raise HTTPException(
             status_code=404,
-            detail="Video not found"
+            detail="Original video file not found on server"
         )
 
     video_path = matches[0]
 
-    # Determine video MIME type
+    ext_mime_map = {
+        ".mp4": "video/mp4",
+        ".mov": "video/quicktime",
+        ".mkv": "video/x-matroska",
+        ".webm": "video/webm",
+    }
     mime_type, _ = guess_type(video_path.name)
+    resolved_mime = ext_mime_map.get(video_path.suffix.lower()) or mime_type or "video/mp4"
 
     return FileResponse(
         path=video_path,
-        media_type=mime_type or "application/octet-stream",
+        media_type=resolved_mime,
         filename=video_path.name
     )
 
