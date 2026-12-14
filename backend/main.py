@@ -25,6 +25,10 @@ from backend.services.video_store import (
     verify_video_ownership,
     delete_user_video,
 )
+from backend.services.media_storage import (
+    download_file_from_cloud,
+    get_storage_provider,
+)
 from backend.services.video_processor import (
     ACTIVE_STATUSES,
     STAGE_PROGRESS,
@@ -80,7 +84,11 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 @app.get("/health")
 async def health_check():
     """Health check endpoint for Render and frontend Settings status."""
-    return {"status": "ok", "service": "Lumio AI Backend"}
+    return {
+        "status": "ok",
+        "service": "Lumio AI Backend",
+        "media_storage": get_storage_provider(),
+    }
 
 
 @app.get("/videos")
@@ -623,6 +631,7 @@ async def get_highlight_clip(
         highlight_id,
         float(target.get("start_time", 0)),
         float(target.get("end_time", 0)),
+        uid,
     )
 
     return FileResponse(
@@ -893,8 +902,15 @@ async def get_frame_image(
     filename: str,
     current_user: dict = Depends(get_current_user),
 ):
-    await run_in_threadpool(verify_video_ownership, video_id, current_user["uid"])
+    uid = current_user["uid"]
+    await run_in_threadpool(verify_video_ownership, video_id, uid)
     frame_path = FRAMES_DIR / video_id / filename
+    if not frame_path.exists():
+        await run_in_threadpool(
+            download_file_from_cloud,
+            f"users/{uid}/videos/{video_id}/frames/{filename}",
+            frame_path,
+        )
     if not frame_path.exists():
         raise HTTPException(status_code=404, detail="Frame not found")
     return FileResponse(frame_path, media_type="image/jpeg")
@@ -909,7 +925,8 @@ async def get_video(
     video_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    await run_in_threadpool(verify_video_ownership, video_id, current_user["uid"])
+    uid = current_user["uid"]
+    record = await run_in_threadpool(verify_video_ownership, video_id, uid)
 
     # Find the original uploaded video (exclude temporary .wav audio)
     matches = [
@@ -918,9 +935,24 @@ async def get_video(
     ]
 
     if not matches:
+        cloud_key = record.get("media_storage_path")
+        candidates = [cloud_key] if cloud_key else [
+            f"users/{uid}/videos/{video_id}/source{ext}"
+            for ext in (".mp4", ".mov", ".mkv", ".webm")
+        ]
+        for key in candidates:
+            if not key:
+                continue
+            ext = Path(key).suffix or ".mp4"
+            target_path = UPLOAD_DIR / f"{video_id}{ext}"
+            if await run_in_threadpool(download_file_from_cloud, key, target_path):
+                matches = [target_path]
+                break
+
+    if not matches:
         raise HTTPException(
             status_code=404,
-            detail="Original video file not found on server"
+            detail="Original video file not found in local or cloud storage"
         )
 
     video_path = matches[0]

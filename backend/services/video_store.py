@@ -14,6 +14,7 @@ from .firestore_store import (
     save_video_record,
     update_video_record,
 )
+from .media_storage import delete_prefix_from_cloud
 
 PROJECT_DIR = Path(__file__).resolve().parents[2]
 DATA_DIR = PROJECT_DIR / "data"
@@ -156,6 +157,9 @@ def delete_user_video(video_id: str, user_id: str) -> Dict[str, str]:
 
     # 1. Remove Firestore subcollection artifacts and video metadata document
     delete_video_record(user_id=user_id, video_id=video_id)
+
+    # 1b. Remove cloud media objects (source video, highlight clips, frames)
+    delete_prefix_from_cloud(f"users/{user_id}/videos/{video_id}/")
 
     # 2. Remove local uploaded media files (if present on this host)
     for media_file in UPLOAD_DIR.glob(f"{video_id}.*"):

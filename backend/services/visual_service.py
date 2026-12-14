@@ -11,6 +11,7 @@ from typing import List, Dict, Any, Optional
 from dotenv import load_dotenv
 from openai import OpenAI
 from .firestore_store import load_cached_json_artifact, save_cached_json_artifact
+from .media_storage import upload_file_to_cloud
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 OUTPUT_DIR = PROJECT_ROOT / "outputs"
@@ -20,11 +21,22 @@ UPLOAD_DIR = PROJECT_ROOT / "data" / "uploads"
 FRAMES_DIR.mkdir(parents=True, exist_ok=True)
 load_dotenv(PROJECT_ROOT / ".env")
 
-FFMPEG_PATH = (
-    os.getenv("FFMPEG_PATH")
-    or shutil.which("ffmpeg")
-    or r"C:\Users\DELL\Downloads\ffmpeg-9.0-essentials_build\ffmpeg-9.0-essentials_build\bin\ffmpeg.exe"
-)
+def _resolve_ffmpeg_path() -> str:
+    env_path = os.getenv("FFMPEG_PATH")
+    if env_path and Path(env_path).exists():
+        return env_path
+    which_path = shutil.which("ffmpeg")
+    if which_path:
+        return which_path
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        pass
+    return r"C:\Users\DELL\Downloads\ffmpeg-9.0-essentials_build\ffmpeg-9.0-essentials_build\bin\ffmpeg.exe"
+
+
+FFMPEG_PATH = _resolve_ffmpeg_path()
 
 XAI_BASE_URL = "https://api.x.ai/v1"
 VISION_MODEL = os.getenv("XAI_VISION_MODEL", "grok-2-vision-1212")
@@ -287,6 +299,12 @@ def analyze_video_visuals(video_id: str, force: bool = False, user_id: Optional[
     for f_info in frames:
         ts = f_info["timestamp"]
         img_p = Path(f_info["path"])
+        if user_id:
+            upload_file_to_cloud(
+                img_p,
+                f"users/{user_id}/videos/{video_id}/frames/{f_info['filename']}",
+                content_type="image/jpeg",
+            )
 
         analysis = _analyze_single_frame(image_path=img_p, timestamp=ts)
         analysis["frame_index"] = f_info["frame_index"]

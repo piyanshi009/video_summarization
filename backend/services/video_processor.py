@@ -1,3 +1,4 @@
+import gc
 import os
 import shutil
 import subprocess
@@ -16,6 +17,11 @@ from .firestore_store import (
     save_cached_json_artifact,
     update_video_record,
 )
+from .media_storage import (
+    download_file_from_cloud,
+    get_storage_provider,
+    upload_file_to_cloud,
+)
 from .rag_service import index_video_transcript
 from .summerizer import generate_summary
 
@@ -27,16 +33,32 @@ OUTPUT_DIR = PROJECT_DIR / "outputs"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-FFMPEG_PATH = (
-    os.getenv("FFMPEG_PATH")
-    or shutil.which("ffmpeg")
-    or r"C:\Users\DELL\Downloads\ffmpeg-9.0-essentials_build"
-       r"\ffmpeg-9.0-essentials_build\bin\ffmpeg.exe"
-)
+def resolve_ffmpeg_path() -> str:
+    """Resolve FFmpeg binary from env, system PATH, imageio-ffmpeg, or local Windows fallback."""
+    env_path = os.getenv("FFMPEG_PATH")
+    if env_path and Path(env_path).exists():
+        return env_path
+    which_path = shutil.which("ffmpeg")
+    if which_path:
+        return which_path
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        pass
+    return (
+        r"C:\Users\DELL\Downloads\ffmpeg-9.0-essentials_build"
+        r"\ffmpeg-9.0-essentials_build\bin\ffmpeg.exe"
+    )
 
-WHISPER_MODEL_SIZE = os.getenv("WHISPER_MODEL", "base")
+
+FFMPEG_PATH = resolve_ffmpeg_path()
+IS_RENDER = bool(os.getenv("RENDER"))
+
+# Render free tier has 512 MB RAM: default to 'tiny' + 1 thread on Render, 'base' locally
+WHISPER_MODEL_SIZE = os.getenv("WHISPER_MODEL") or ("tiny" if IS_RENDER else "base")
 WHISPER_BEAM_SIZE = int(os.getenv("WHISPER_BEAM_SIZE", "1"))
-WHISPER_CPU_THREADS = int(os.getenv("WHISPER_CPU_THREADS", "2"))
+WHISPER_CPU_THREADS = int(os.getenv("WHISPER_CPU_THREADS") or ("1" if IS_RENDER else "2"))
 FFMPEG_TIMEOUT_SEC = int(os.getenv("FFMPEG_TIMEOUT_SEC", "300"))
 
 STAGE_PROGRESS = {
@@ -83,6 +105,15 @@ def get_whisper_model() -> WhisperModel:
     return _whisper_model
 
 
+def release_whisper_model() -> None:
+    """Free Whisper weights after transcription on low-memory Render containers."""
+    global _whisper_model
+    with _whisper_lock:
+        if _whisper_model is not None:
+            _whisper_model = None
+            gc.collect()
+
+
 def find_uploaded_video_path(video_id: str) -> Optional[Path]:
     """Locate the uploaded media file (excluding temporary .wav) for video_id."""
     for p in UPLOAD_DIR.glob(f"{video_id}.*"):
@@ -125,6 +156,27 @@ def process_video_job(video_id: str, user_id: str) -> None:
             return
 
         video_path = find_uploaded_video_path(video_id)
+        media_storage_path = record.get("media_storage_path")
+
+        # Ensure source video is uploaded to shared cloud storage if available locally
+        if video_path and video_path.exists() and not media_storage_path:
+            cloud_key = f"users/{user_id}/videos/{video_id}/source{video_path.suffix.lower()}"
+            uploaded_key = upload_file_to_cloud(video_path, cloud_key, content_type="video/mp4")
+            if uploaded_key:
+                media_storage_path = uploaded_key
+                update_video_record(
+                    user_id,
+                    video_id,
+                    {
+                        "media_storage_path": uploaded_key,
+                        "storage_provider": get_storage_provider(),
+                    },
+                )
+        elif (not video_path or not video_path.exists()) and media_storage_path:
+            ext = Path(media_storage_path).suffix or ".mp4"
+            target_local = UPLOAD_DIR / f"{video_id}{ext}"
+            if download_file_from_cloud(media_storage_path, target_local):
+                video_path = target_local
 
         # Check if transcript already exists (for safe resume/retry of summarizing/RAG)
         existing_transcript = load_cached_json_artifact(
@@ -198,6 +250,9 @@ def process_video_job(video_id: str, user_id: str) -> None:
                     audio_path.unlink()
                 except Exception:
                     pass
+
+            if IS_RENDER:
+                release_whisper_model()
 
             # Persist transcript immediately so later stage failures never require re-transcribing
             duration_sec = round(float(transcript[-1]["end"]), 2) if transcript else 0.0

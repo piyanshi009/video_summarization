@@ -31,7 +31,7 @@ const UploadPage = ({ setVideoHistory, refreshVideos }) => {
   useEffect(() => {
     return () => {
       if (pollTimerRef.current) {
-        clearInterval(pollTimerRef.current);
+        clearTimeout(pollTimerRef.current);
       }
     };
   }, []);
@@ -97,7 +97,7 @@ const UploadPage = ({ setVideoHistory, refreshVideos }) => {
   // Remove selected video
   const removeFile = () => {
     if (pollTimerRef.current) {
-      clearInterval(pollTimerRef.current);
+      clearTimeout(pollTimerRef.current);
       pollTimerRef.current = null;
     }
     setFile(null);
@@ -110,7 +110,7 @@ const UploadPage = ({ setVideoHistory, refreshVideos }) => {
 
   const stopPolling = () => {
     if (pollTimerRef.current) {
-      clearInterval(pollTimerRef.current);
+      clearTimeout(pollTimerRef.current);
       pollTimerRef.current = null;
     }
   };
@@ -139,14 +139,34 @@ const UploadPage = ({ setVideoHistory, refreshVideos }) => {
 
   const startPollingStatus = (videoId) => {
     stopPolling();
+    let delayMs = 4000;
+    let active = true;
+
+    const scheduleNext = (ms) => {
+      if (!active) return;
+      pollTimerRef.current = setTimeout(pollOnce, ms);
+    };
 
     const pollOnce = async () => {
+      if (!active) return;
       try {
         const res = await authFetch(`/videos/${encodeURIComponent(videoId)}/status`, {
           cache: 'no-store',
         });
-        if (!res.ok) return;
 
+        // Back off cleanly on 429 / 503 instead of hammering Render
+        if (res.status === 429 || res.status === 503) {
+          delayMs = Math.min(15000, Math.round(delayMs * 1.6));
+          scheduleNext(delayMs);
+          return;
+        }
+
+        if (!res.ok) {
+          scheduleNext(delayMs);
+          return;
+        }
+
+        delayMs = 4000;
         const data = await res.json();
         setLoadingStage(data.processing_stage || `Status: ${data.status}`);
         if (typeof data.progress === 'number') {
@@ -154,25 +174,30 @@ const UploadPage = ({ setVideoHistory, refreshVideos }) => {
         }
 
         if (data.status === 'completed') {
+          active = false;
           stopPolling();
           setLoading(false);
           setLoadingStage('');
           setActiveVideoId(null);
           finalizeCompletedVideo(data);
         } else if (data.status === 'failed') {
+          active = false;
           stopPolling();
           setLoading(false);
           setLoadingStage('');
           setError(data.error_message || 'Video processing failed. You can retry below.');
           if (refreshVideos) refreshVideos();
+        } else {
+          scheduleNext(delayMs);
         }
       } catch (err) {
         console.error('Status polling error:', err);
+        delayMs = Math.min(15000, Math.round(delayMs * 1.5));
+        scheduleNext(delayMs);
       }
     };
 
-    pollOnce();
-    pollTimerRef.current = setInterval(pollOnce, 2000);
+    scheduleNext(2000);
   };
 
   // Upload and process video

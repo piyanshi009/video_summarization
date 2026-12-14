@@ -9,9 +9,14 @@ from typing import Optional
 from fastapi import HTTPException
 from .summerizer import generate_content
 from .firestore_store import (
+    get_video_record,
     load_cached_json_artifact,
     save_cached_json_artifact,
     update_video_record,
+)
+from .media_storage import (
+    download_file_from_cloud,
+    upload_file_to_cloud,
 )
 
 # Project directories (same as main.py)
@@ -23,12 +28,26 @@ HIGHLIGHTS_DIR = OUTPUT_DIR / "highlights"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 HIGHLIGHTS_DIR.mkdir(parents=True, exist_ok=True)
 
-FFMPEG_PATH = (
-    os.getenv("FFMPEG_PATH")
-    or shutil.which("ffmpeg")
-    or r"C:\Users\DELL\Downloads\ffmpeg-9.0-essentials_build"
-       r"\ffmpeg-9.0-essentials_build\bin\ffmpeg.exe"
-)
+
+def _resolve_ffmpeg_path() -> str:
+    env_path = os.getenv("FFMPEG_PATH")
+    if env_path and Path(env_path).exists():
+        return env_path
+    which_path = shutil.which("ffmpeg")
+    if which_path:
+        return which_path
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        pass
+    return (
+        r"C:\Users\DELL\Downloads\ffmpeg-9.0-essentials_build"
+        r"\ffmpeg-9.0-essentials_build\bin\ffmpeg.exe"
+    )
+
+
+FFMPEG_PATH = _resolve_ffmpeg_path()
 
 def _extract_json(raw: str) -> str:
     """Extract JSON from AI response, handling optional markdown fences."""
@@ -254,28 +273,59 @@ def _find_source_video(video_id: str) -> Optional[Path]:
     return None
 
 
+def _ensure_source_video(video_id: str, user_id: Optional[str] = None) -> Optional[Path]:
+    """Locate source video locally, or download from shared cloud storage if available."""
+    local_src = _find_source_video(video_id)
+    if local_src and local_src.exists():
+        return local_src
+
+    if user_id:
+        record = get_video_record(user_id=user_id, video_id=video_id) or {}
+        cloud_key = record.get("media_storage_path")
+        candidates = [cloud_key] if cloud_key else [
+            f"users/{user_id}/videos/{video_id}/source{ext}"
+            for ext in (".mp4", ".mov", ".mkv", ".webm")
+        ]
+        for key in candidates:
+            if not key:
+                continue
+            ext = Path(key).suffix or ".mp4"
+            target_path = UPLOAD_DIR / f"{video_id}{ext}"
+            if download_file_from_cloud(key, target_path):
+                return target_path
+
+    return None
+
+
 def extract_highlight_clip(
     video_id: str,
     highlight_id: str,
     start_time: float,
     end_time: float,
+    user_id: Optional[str] = None,
 ) -> Path:
     """
     Extract a browser-playable MP4 clip for a highlight using FFmpeg and cache it
-    under outputs/highlights/{video_id}/{highlight_id}.mp4.
+    under outputs/highlights/{video_id}/{highlight_id}.mp4 (and sync with cloud storage).
     """
     clip_dir = HIGHLIGHTS_DIR / video_id
     clip_dir.mkdir(parents=True, exist_ok=True)
     clip_path = clip_dir / f"{highlight_id}.mp4"
+    cloud_clip_key = f"users/{user_id}/videos/{video_id}/highlights/{highlight_id}.mp4" if user_id else None
 
     if clip_path.exists() and clip_path.stat().st_size > 0:
         return clip_path
 
-    source_video = _find_source_video(video_id)
+    # Try fetching pre-extracted clip from cloud object storage first
+    if cloud_clip_key and download_file_from_cloud(cloud_clip_key, clip_path):
+        if clip_path.exists() and clip_path.stat().st_size > 0:
+            return clip_path
+
+    source_video = _ensure_source_video(video_id, user_id=user_id)
     if not source_video or not source_video.exists():
         raise HTTPException(
             status_code=404,
-            detail="Original video file is not available on the server to extract this highlight clip.",
+            detail="Original video file is not available in local or cloud storage to extract this highlight clip.",
         )
 
     start_sec = max(0.0, float(start_time))
@@ -328,5 +378,8 @@ def extract_highlight_clip(
                 status_code=500,
                 detail=f"FFmpeg highlight clip extraction failed: {result.stderr[-300:] or fb_res.stderr[-300:]}",
             )
+
+    if cloud_clip_key:
+        upload_file_to_cloud(clip_path, cloud_clip_key, content_type="video/mp4")
 
     return clip_path
