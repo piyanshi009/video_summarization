@@ -117,7 +117,7 @@ export default function LandingPage() {
           position: 'sticky',
           top: 0,
           zIndex: 50,
-          background: 'rgba(255, 255, 255, 0.88)',
+          background: 'var(--color-navbar-bg)',
           backdropFilter: 'blur(12px)',
           borderBottom: '1px solid var(--color-border)',
         }}

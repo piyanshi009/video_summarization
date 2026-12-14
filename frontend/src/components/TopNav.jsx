@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search, Moon, Sun, Menu, X, LogOut, Settings, ChevronDown } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 
 const TopNav = ({ toggleMobileMenu, isMobileOpen }) => {
   const navigate = useNavigate();
@@ -34,22 +35,8 @@ const TopNav = ({ toggleMobileMenu, isMobileOpen }) => {
     .toUpperCase()
     .slice(0, 2);
   
-  // Theme state
-  const [isDark, setIsDark] = useState(() => {
-    const stored = localStorage.getItem('theme');
-    if (stored) return stored === 'dark';
-    return false; // default: light Arctic Blue theme
-  });
-
-  useEffect(() => {
-    const theme = isDark ? 'dark' : 'light';
-    document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('theme', theme);
-  }, [isDark]);
-
-  const toggleTheme = () => {
-    setIsDark(prev => !prev);
-  };
+  // Theme state from unified ThemeContext
+  const { isDark, toggleTheme } = useTheme();
 
   const [shortcutLabel, setShortcutLabel] = useState('Ctrl+K');
 

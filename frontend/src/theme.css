@@ -45,6 +45,7 @@
   --color-surface: #FFFFFF;
   --color-surface-hover: #F1F5FF;
   --color-surface-elevated: #FFFFFF;
+  --color-navbar-bg: rgba(255, 255, 255, 0.90);
   --color-sidebar: #FFFFFF;
   --color-border: #E2E8F0;
   --color-border-subtle: #EEF2F9;
@@ -65,6 +66,7 @@
   --color-surface: #1F2937;
   --color-surface-hover: #273447;
   --color-surface-elevated: #1A202C;
+  --color-navbar-bg: rgba(15, 23, 42, 0.88);
   --color-sidebar: #1A202C;
   --color-border: #334155;
   --color-border-subtle: #1E293B;

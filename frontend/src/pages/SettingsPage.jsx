@@ -14,10 +14,11 @@ import {
 } from 'lucide-react';
 import { API_BASE, authFetch } from '../utils/api';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 
 const SettingsPage = ({ videoHistory = [] }) => {
   const { user } = useAuth();
-  const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'dark');
+  const { theme, setTheme } = useTheme();
   const [apiStatus, setApiStatus] = useState('checking');
   const [savedFeedback, setSavedFeedback] = useState(false);
 
@@ -43,8 +44,6 @@ const SettingsPage = ({ videoHistory = [] }) => {
 
   const handleThemeChange = (newTheme) => {
     setTheme(newTheme);
-    document.documentElement.setAttribute('data-theme', newTheme);
-    localStorage.setItem('theme', newTheme);
     triggerSaved();
   };
 
